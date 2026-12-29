@@ -1,0 +1,423 @@
+/// Everything kept in SQLite: settings, accounts, tokens, collections and records.
+namespace pocketblood
+
+/// A request that can't be answered normally. `api.blood` maps each case to an HTTP status.
+@derive(Eq, Show)
+pub enum Fault {
+    Bad(str)
+    Unauthorized
+    Forbidden
+    Missing
+    Conflict(str)
+    Internal(str)
+}
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [sql.Migration { version: 1, name: "init", up: """
+        CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE accounts(id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password TEXT NOT NULL,
+            role TEXT NOT NULL, created TEXT NOT NULL);
+        CREATE TABLE tokens(hash TEXT PRIMARY KEY, account TEXT NOT NULL, expires INTEGER NOT NULL);
+        CREATE TABLE collections(name TEXT PRIMARY KEY, spec TEXT NOT NULL);
+        CREATE TABLE records(id TEXT PRIMARY KEY, collection TEXT NOT NULL, owner TEXT NOT NULL,
+            data TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL);
+        CREATE INDEX records_by_collection ON records(collection, created);
+        CREATE TABLE plugin_log(id INTEGER PRIMARY KEY, at TEXT NOT NULL, plugin TEXT NOT NULL, line TEXT NOT NULL);
+        """ },
+    sql.Migration { version: 2, name: "mail", up: """
+        CREATE TABLE mail(id INTEGER PRIMARY KEY, at TEXT NOT NULL, made INTEGER NOT NULL, recipient TEXT NOT NULL,
+            subject TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL, tries INTEGER NOT NULL, due INTEGER NOT NULL);
+        """ }]
+}
+
+// ---- small helpers ----
+
+pub fn hex(bytes: [u8]) -> str {
+    let out = ""
+    std.enc.push_hex(mut out, bytes, bytes.len())
+    out
+}
+
+pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { Fault } {
+    let bytes = std.sys.Random.bytes(n) ?? fail Fault.Internal("no randomness available")
+    hex(bytes)
+}
+
+pub fn now_text() -> str needs { std.sys.Clock } {
+    std.time.format_rfc3339(std.sys.Clock.wall())
+}
+
+/// Names become table keys, JSON paths, file names and URLs, so only `[A-Za-z0-9_-]` is allowed,
+/// starting with a letter.
+pub fn valid_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        let other = (c >= '0' && c <= '9') || c == '_' || c == '-'
+        if !(letter || (other && i > 0)) { return false }
+    }
+    true
+}
+
+// ---- settings ----
+
+pub fn setting(key: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT value FROM settings WHERE key = $key".scalar_opt<str>()?
+}
+
+pub fn set_setting(key: str, value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO settings(key, value) VALUES($key, $value) ON CONFLICT(key) DO UPDATE SET value = excluded.value".exec()?
+}
+
+// ---- accounts ----
+
+@derive(sql.Row, std.Json)
+pub struct Account { pub id: str, pub email: str, pub role: str, pub created: str }
+
+@derive(sql.Row)
+priv struct Login { id: str, password: str }
+
+const TOKEN_DAYS: i64 = 14
+const MIN_PASSWORD: u64 = 10
+
+/// argon2id with the OWASP minimum: 19 MiB, 2 passes, 1 lane. Stored as `salt:hash`.
+priv fn hash_password(password: str, salt: str) -> str fails { Fault } {
+    let tag = std.crypto.argon2id(password, salt, 19456, 2, 1, 32) ?? fail Fault.Internal("password hashing failed")
+    "$salt:${hex(tag)}"
+}
+
+priv fn check_password(password: str) fails { Fault } {
+    if password.len() < MIN_PASSWORD || password.len() > 1024 {
+        fail Fault.Bad("the password must be $MIN_PASSWORD to 1024 bytes long")
+    }
+}
+
+/// Replaces the password and ends every session of the account.
+pub fn set_password(email: str, password: str) needs { sql.Db, std.sys.Random } fails { sql.Error, Fault } {
+    check_password(password)?
+    let clean = std.text.ascii_lower_str(email.trim())
+    let hashed = hash_password(password, random_hex(16)?)?
+    let n = sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM tokens WHERE account = (SELECT id FROM accounts WHERE email = $clean)")?
+        tx.exec(sql"UPDATE accounts SET password = $hashed WHERE email = $clean")?
+    }?
+    if n == 0 { fail Fault.Bad("no account uses that email") }
+}
+
+pub fn add_account(email: str, password: str, role: str) -> Account
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Fault }
+{
+    let clean = std.text.ascii_lower_str(email.trim())
+    if !clean.contains("@") || clean.len() > 254 { fail Fault.Bad("a valid email is required") }
+    check_password(password)?
+    let account = Account { id: random_hex(8)?, email: clean, role: role.clone(), created: now_text() }
+    let hashed = hash_password(password, random_hex(16)?)?
+    try {
+        let _ = sql"INSERT INTO accounts(id, email, password, role, created) VALUES(${account.id}, ${account.email}, $hashed, $role, ${account.created})".exec()?
+    } catch {
+        sql.Error.UniqueViolation => fail Fault.Conflict("that email is already registered")
+        _ => ?
+    }
+    account
+}
+
+priv fn now_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+priv fn token_hash(token: str) -> str { hex(std.crypto.sha256(token)) }
+
+/// Checks the password and returns a new bearer token. Only the token's hash is stored.
+pub fn login(email: str, password: str) -> str
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Fault }
+{
+    let clean = std.text.ascii_lower_str(email.trim())
+    let found = sql"SELECT id, password FROM accounts WHERE email = $clean".query_opt<Login>()?
+    // An unknown email costs one hash too, so timing doesn't reveal who has an account.
+    let stored = if found is .Some(l) { l.password.clone() } else { "none:none" }
+    let salt = stored.split(":")[0].clone()
+    let padded = if salt == "none" { "0000000000000000" } else { move salt }
+    let ok = std.crypto.ct_eq(hash_password(password, padded)?, stored)
+    let .Some(account) = found else { fail Fault.Unauthorized }
+    if !ok { fail Fault.Unauthorized }
+    let token = random_hex(32)?
+    let now = now_seconds()
+    let expires = now + TOKEN_DAYS * 86_400
+    let _ = sql"DELETE FROM tokens WHERE expires < $now".exec()?
+    let _ = sql"INSERT INTO tokens(hash, account, expires) VALUES(${token_hash(token)}, ${account.id}, $expires)".exec()?
+    token
+}
+
+pub fn logout(token: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM tokens WHERE hash = ${token_hash(token)}".exec()?
+}
+
+pub fn account_of(token: str) -> Option<Account> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = now_seconds()
+    sql"SELECT a.id, a.email, a.role, a.created FROM tokens t JOIN accounts a ON a.id = t.account WHERE t.hash = ${token_hash(token)} AND t.expires >= $now".query_opt<Account>()?
+}
+
+pub fn accounts() -> Vec<Account> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, email, role, created FROM accounts ORDER BY created".query_as<Account>()?
+}
+
+pub fn remove_account(id: str) needs { sql.Db } fails { sql.Error, Fault } {
+    let _ = sql"DELETE FROM tokens WHERE account = $id".exec()?
+    if sql"DELETE FROM accounts WHERE id = $id".exec()? == 0 { fail Fault.Missing }
+}
+
+// ---- collections ----
+
+@derive(std.Json)
+pub struct Field {
+    pub name: str
+    /// `text`, `number`, `bool` or `json`.
+    pub kind: str
+    pub required: bool = false
+}
+
+/// Who may do what: `public`, `auth` (signed in), `owner` (the creator) or `admin`.
+@derive(std.Json)
+pub struct Rules {
+    pub list: str = "admin"
+    pub view: str = "admin"
+    pub create: str = "admin"
+    pub update: str = "admin"
+    pub delete: str = "admin"
+}
+
+@derive(std.Json)
+pub struct Collection {
+    pub name: str
+    pub fields: Vec<Field>
+    pub rules: Rules = Rules {}
+}
+
+const SYSTEM_FIELDS: [str; 5] = ["id", "collection", "owner", "created", "updated"]
+
+priv fn is_system(name: str) -> bool {
+    for s in SYSTEM_FIELDS {
+        if s == name { return true }
+    }
+    false
+}
+
+priv fn check_collection(c: Collection) fails { Fault } {
+    if !valid_name(c.name) { fail Fault.Bad("collection names use letters, digits, _ and -, and start with a letter") }
+    for i in 0..c.fields.len() {
+        let name = c.fields[i].name.clone()
+        let kind = c.fields[i].kind.clone()
+        if !valid_name(name) || is_system(name) { fail Fault.Bad("'$name' can't be used as a field name") }
+        if kind != "text" && kind != "number" && kind != "bool" && kind != "json" {
+            fail Fault.Bad("field '$name' has unknown kind '$kind'")
+        }
+        for j in 0..i {
+            if c.fields[j].name == name { fail Fault.Bad("field '$name' is listed twice") }
+        }
+    }
+    let rules: Vec<str> = [c.rules.list.clone(), c.rules.view.clone(), c.rules.create.clone(), c.rules.update.clone(), c.rules.delete.clone()]
+    for r in rules {
+        if r != "public" && r != "auth" && r != "owner" && r != "admin" { fail Fault.Bad("unknown rule '$r'") }
+    }
+}
+
+priv fn read_spec(text: str) -> Collection fails { Fault } {
+    std.json.decode<Collection>(text) ?? fail Fault.Internal("a stored collection is unreadable")
+}
+
+pub fn collections() -> Vec<Collection> needs { sql.Db } fails { sql.Error, Fault } {
+    let rows = sql"SELECT name, spec FROM collections ORDER BY name".query_as<SpecRow>()?
+    let out: Vec<Collection> = []
+    for r in rows { out.push(read_spec(r.spec)?) }
+    out
+}
+
+@derive(sql.Row)
+priv struct SpecRow { name: str, spec: str }
+
+pub fn collection(name: str) -> Collection needs { sql.Db } fails { sql.Error, Fault } {
+    let .Some(spec) = sql"SELECT spec FROM collections WHERE name = $name".scalar_opt<str>()? else { fail Fault.Missing }
+    read_spec(spec)?
+}
+
+pub fn add_collection(c: Collection) needs { sql.Db } fails { sql.Error, Fault } {
+    check_collection(c)?
+    try {
+        let _ = sql"INSERT INTO collections(name, spec) VALUES(${c.name}, ${std.json.encode(c)})".exec()?
+    } catch {
+        sql.Error.UniqueViolation => fail Fault.Conflict("that collection already exists")
+        _ => ?
+    }
+}
+
+/// Changes fields and rules at once, with no migration: records are JSON, and a removed field is
+/// hidden from answers but kept in storage.
+pub fn change_collection(c: Collection) needs { sql.Db } fails { sql.Error, Fault } {
+    check_collection(c)?
+    if sql"UPDATE collections SET spec = ${std.json.encode(c)} WHERE name = ${c.name}".exec()? == 0 { fail Fault.Missing }
+}
+
+pub fn remove_collection(name: str) needs { sql.Db } fails { sql.Error, Fault } {
+    let n = sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM records WHERE collection = $name")?
+        tx.exec(sql"DELETE FROM collections WHERE name = $name")?
+    }?
+    if n == 0 { fail Fault.Missing }
+}
+
+// ---- records ----
+
+@derive(sql.Row)
+pub struct Record { pub id: str, pub owner: str, pub data: str, pub created: str, pub updated: str }
+
+pub fn parse_object(bytes: [u8]) -> std.json.Value fails { Fault } {
+    let v = std.json.decode_value_bytes(bytes, 32) ?? fail Fault.Bad("the body isn't valid JSON")
+    if !v.is_object() { fail Fault.Bad("the body must be a JSON object") }
+    v
+}
+
+priv fn fits(kind: str, v: std.json.Value) -> bool {
+    match kind {
+        "text" => v.is_str()
+        "number" => v.is_number()
+        "bool" => v.is_bool()
+        _ => true
+    }
+}
+
+priv fn member(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? .Null }
+
+/// Checks `input` against the collection's fields, and fills what it leaves out from `old`.
+priv fn checked_data(c: Collection, input: std.json.Value, old: std.json.Value) -> str fails { Fault } {
+    if input is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys[i].clone()
+            let known = is_system(key)
+            for f in c.fields {
+                if f.name == key { known = true }
+            }
+            if !known { fail Fault.Bad("'$key' isn't a field of ${c.name}") }
+        }
+    }
+    let out = std.json.object()
+    // Values of removed fields stay in storage, so restoring a field restores its data.
+    if old is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let known = false
+            for f in c.fields {
+                if f.name == keys[i] { known = true }
+            }
+            if !known { out.push(keys[i], values[i].clone()) }
+        }
+    }
+    for f in c.fields {
+        let given = if input.get_view(f.name) is .Some(_) { member(input, f.name) } else { member(old, f.name) }
+        if given.is_null() {
+            if f.required { fail Fault.Bad("'${f.name}' is required") }
+        } else if !fits(f.kind, given) {
+            fail Fault.Bad("'${f.name}' must be ${f.kind}")
+        }
+        out.push(f.name, given)
+    }
+    out.finish().encode()
+}
+
+/// The record as API clients and plugins see it.
+pub fn Record.to_json(r: Record, c: Collection) -> std.json.Value {
+    let data = std.json.Value.parse(r.data) ?? .Null
+    let out = std.json.object()
+    out.push("id", .Str(r.id.clone()))
+    out.push("collection", .Str(c.name.clone()))
+    out.push("owner", .Str(r.owner.clone()))
+    out.push("created", .Str(r.created.clone()))
+    out.push("updated", .Str(r.updated.clone()))
+    for f in c.fields { out.push(f.name, data.get(f.name) ?? .Null) }
+    out.finish()
+}
+
+pub fn get_record(c: Collection, id: str) -> Record needs { sql.Db } fails { sql.Error, Fault } {
+    let found = sql"SELECT id, owner, data, created, updated FROM records WHERE collection = ${c.name} AND id = $id".query_opt<Record>()?
+    found ?? fail Fault.Missing
+}
+
+pub fn add_record(c: Collection, owner: str, input: std.json.Value) -> Record
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, Fault }
+{
+    let at = now_text()
+    let r = Record { id: random_hex(8)?, owner: owner.clone(), data: checked_data(c, input, .Null)?, created: at.clone(), updated: at }
+    let _ = sql"INSERT INTO records(id, collection, owner, data, created, updated) VALUES(${r.id}, ${c.name}, $owner, ${r.data}, ${r.created}, ${r.updated})".exec()?
+    r
+}
+
+pub fn change_record(c: Collection, old: Record, input: std.json.Value) -> Record
+    needs { sql.Db, std.sys.Clock } fails { sql.Error, Fault }
+{
+    let before = std.json.Value.parse(old.data) ?? fail Fault.Internal("a stored record is unreadable")
+    let r = Record { data: checked_data(c, input, before)?, updated: now_text(), ..old.clone() }
+    if sql"UPDATE records SET data = ${r.data}, updated = ${r.updated} WHERE id = ${r.id}".exec()? == 0 { fail Fault.Missing }
+    r
+}
+
+pub fn remove_record(id: str) needs { sql.Db } fails { sql.Error, Fault } {
+    if sql"DELETE FROM records WHERE id = $id".exec()? == 0 { fail Fault.Missing }
+}
+
+/// One page of records. `owner` limits it to one account's records. `filters` are `field = value`
+/// pairs whose names must already be known fields. `sort` is a field name, with `-` for descending.
+pub struct Listing {
+    pub page: u64 = 1
+    pub per_page: u64 = 30
+    pub sort: str = "-created"
+    pub owner: Option<str> = .None
+    pub filters: Vec<(str, str)> = []
+    /// Whether to also count all matches, which costs a second query.
+    pub count: bool = true
+}
+
+pub fn list_records(c: Collection, q: Listing) -> (Vec<Record>, i64) needs { sql.Db } fails { sql.Error, Fault } {
+    let where_sql = "collection = ?"
+    let args: Vec<sql.Val> = [sql.text(c.name)]
+    if q.owner is .Some(o) {
+        where_sql.push(" AND owner = ?")
+        args.push(sql.text(o))
+    }
+    for f in q.filters {
+        let column = column_sql(c, f.0)?
+        let is_json = false
+        for known in c.fields { if known.name == f.0 && known.kind == "json" { is_json = true } }
+        // A json field matches when its list holds the text. The quotes keep part of a longer text from matching.
+        where_sql.push(if is_json { " AND instr($column, ?) > 0" } else { " AND $column = ?" })
+        args.push(if is_json { sql.text(std.json.Value.Str(f.1.clone()).encode()) } else { filter_value(c, f.0, f.1)? })
+    }
+    let total = if q.count { sql.scalar<i64>("SELECT count(*) FROM records WHERE $where_sql", args)? } else { 0 }
+    let down = q.sort.starts_with("-")
+    let field = if down { q.sort[1..].clone() } else { q.sort.clone() }
+    let order = "${column_sql(c, field)?} ${if down { "DESC" } else { "ASC" }}"
+    let size = std.num.clamp<u64>(q.per_page, 1, 200)
+    let skip = (std.num.clamp<u64>(q.page, 1, 1_000_000) - 1) * size
+    args.push(sql.int(size.to_i64()))
+    args.push(sql.int(skip.to_i64()))
+    let rows = sql.query_as<Record>("SELECT id, owner, data, created, updated FROM records WHERE $where_sql ORDER BY $order, id LIMIT ? OFFSET ?", args)?
+    (rows, total)
+}
+
+/// The SQL for a field. Only names from the schema or the system list get through, and
+/// `valid_name` limits their characters, so this text is safe to paste into a query.
+priv fn column_sql(c: Collection, name: str) -> str fails { Fault } {
+    if name == "id" || name == "owner" || name == "created" || name == "updated" { return name.clone() }
+    for f in c.fields {
+        if f.name == name && valid_name(name) { return "json_extract(data, '$$.\"$name\"')" }
+    }
+    fail Fault.Bad("'$name' isn't a field of ${c.name}")
+}
+
+priv fn filter_value(c: Collection, name: str, text: str) -> sql.Val fails { Fault } {
+    for f in c.fields {
+        if f.name == name {
+            if f.kind == "number" {
+                return .Real(std.num.parse_f64(text) ?? fail Fault.Bad("'$name' must be a number"))
+            }
+            if f.kind == "bool" { return sql.int(if text == "true" { 1 } else { 0 }) }
+        }
+    }
+    sql.text(text)
+}

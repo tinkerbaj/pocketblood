@@ -1,0 +1,51 @@
+{{! The homepage. title (the shop's name), slides (title, text, button, url, image), categories (name, text, url, image and n, a number from 1 to 8 for its color), rows
+(the first 4 categories that have products, each with its 6 newest as products), featured (the 4 newest products of all),
+products (the next 10), low (6 with the lowest prices), from (the lowest of those prices), posts (the 3 newest), has_posts
+and delivery (its price, or empty if free). The slides are written in the admin, under Shop, Slides }}
+<h1 class="skip">{{title}}</h1>
+<section class="slider" aria-roledescription="carousel" aria-label="Highlights">
+<ul class="slides">
+{{#slides}}<li><div class="say"><h2>{{title}}</h2>{{#text}}<p>{{text}}</p>{{/text}}{{#button}}<a class="button" href="{{url}}">{{button}}</a>{{/button}}</div>{{#image}}<div class="pic"><img src="{{image}}" alt=""></div>{{/image}}</li>{{/slides}}
+</ul>
+{{! theme.js shows these and makes a dot for every slide }}
+<div class="steer" hidden>
+<button type="button" class="play" aria-label="Pause the slides"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="on" d="M9 5v14M15 5v14"/><path class="off" d="M8 5l11 7-11 7z"/></svg></button>
+<div class="dots"></div>
+<button type="button" class="back" aria-label="Previous slide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+<button type="button" class="next" aria-label="Next slide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+</div>
+</section>
+{{#has_categories}}
+<section class="departments">
+<h2>Shop by category</h2>
+<ul class="tiles">
+{{#categories}}<li class="tint-{{n}}"><a href="{{url}}"><strong>{{name}}</strong><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span></a></li>{{/categories}}
+</ul>
+</section>
+{{/has_categories}}
+<section class="fresh">
+<h2>New in</h2>
+<ul class="grid">
+{{#featured}}{{> card}}{{/featured}}
+</ul>
+</section>
+<div class="rows">
+{{#rows}}
+<section>
+<div class="wrap">
+<a class="lead tint-{{n}}" href="{{url}}"><div class="words"><h2>{{name}}</h2>{{#text}}<p>{{text}}</p>{{/text}}<span class="button">See all</span></div>{{#image}}<span class="pic"><img src="{{image}}" alt="" loading="lazy"></span>{{/image}}</a>
+<ul class="grid">
+{{#products}}{{> card}}{{/products}}
+</ul>
+</div>
+</section>
+{{/rows}}
+</div>
+{{#has_posts}}
+<section class="journal">
+<div class="head"><h2>From the blog</h2> <a href="/blog">All posts</a></div>
+<ul>
+{{#posts}}<li><a href="{{url}}"><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span><strong>{{title}}</strong></a></li>{{/posts}}
+</ul>
+</section>
+{{/has_posts}}

@@ -1,0 +1,13 @@
+{{! title, posts (each a record with id, title, summary, image, day, date), newer and older (page numbers) }}
+<h1>{{title}}</h1>
+{{^ready}}
+<p>The blog needs a collection named <code>posts</code>. Create it in the <a href="/_/#collections">admin</a>.</p>
+{{/ready}}
+{{#ready}}{{^posts}}
+<p>No posts here yet.</p>
+{{/posts}}{{/ready}}
+{{#posts}}
+<article>{{> image}}<h2><a href="{{url}}">{{title}}</a></h2><time datetime="{{day}}">{{date}}</time>{{#summary}}<p>{{summary}}</p>{{/summary}}</article>
+{{/posts}}
+{{#newer}}<nav aria-label="Pages"><a rel="prev" href="/blog?page={{newer}}">Newer posts</a> {{#older}}<a rel="next" href="/blog?page={{older}}">Older posts</a>{{/older}}</nav>{{/newer}}
+{{^newer}}{{#older}}<nav aria-label="Pages"><a rel="next" href="/blog?page={{older}}">Older posts</a></nav>{{/older}}{{/newer}}

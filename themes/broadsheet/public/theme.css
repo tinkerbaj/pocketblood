@@ -1,0 +1,13 @@
+/* Design tokens. The site and the admin UI both use them. */
+:root {
+  color-scheme: light;
+  --bg: #eceeed;
+  --surface: #fafbfa;
+  --text: #15191b;
+  --muted: #50585c;
+  --line: #b4bbbd;
+  --accent: #0b4f8a;
+  --on-accent: #ffffff;
+  --radius: 0;
+  --font: Charter, "Bitstream Charter", "Iowan Old Style", Georgia, "Liberation Serif", serif;
+}

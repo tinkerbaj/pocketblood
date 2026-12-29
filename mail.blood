@@ -1,0 +1,192 @@
+/// Email. Messages wait in the table `mail`, and `deliver`, called each second, sends them one at a time.
+///
+/// Each is sent by another run of this program (`pocketblood deliver`), so a slow mail server can't hold up
+/// visitors, and a crash in the unaudited TLS code can't stop the site.
+namespace pocketblood
+
+/// More than this waiting means that something is wrong, or someone is filling it up.
+const MAIL_WAITING: i64 = 1000
+/// What one address gets in an hour. Visitors choose the address on an order, so it could be a stranger's.
+const MAIL_PER_HOUR: i64 = 5
+const MAIL_BYTES: u64 = 30_000
+const MAIL_TRIES: i64 = 4
+const MAIL_SECONDS: u64 = 30
+
+@derive(sql.Row, std.Json)
+pub struct Mail { pub id: i64, pub at: str, pub recipient: str, pub subject: str, pub status: str, pub error: str }
+
+/// What `pocketblood deliver` reads. It has the password, so it goes through standard input, never the arguments.
+@derive(std.Json)
+pub struct MailJob {
+    pub host: str, pub port: i64, pub security: str, pub user: str, pub password: str,
+    pub from: str, pub name: str, pub reply: str, pub to: str, pub subject: str, pub text: str,
+}
+
+/// Sends one message at a time.
+pub service Courier {
+    fn start(job: str) -> bool
+    /// Once for each message that ended: why it wasn't sent, or `""`.
+    fn ended() -> Option<str>
+}
+
+pub layer Courier.Child(): Courier needs { std.sys.Process } {
+    let child: std.sync.Mutex<Option<std.sys.IoChild>> = std.sync.Mutex.new<Option<std.sys.IoChild>>(.None)
+    defer let_go(move child)
+
+    fn start(job: str) -> bool {
+        let program = std.sys.Process.self_path() ?? return false
+        let cmd = std.sys.command(program)
+        std.sys.arg(mut cmd, "deliver")
+        // Longer than the sending may take, because looking up the server's name isn't in that.
+        std.sys.timeout(mut cmd, (MAIL_SECONDS + 30) * 1_000_000_000)
+        let c = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) ?? return false
+        let written = try c.write_all(std.bytes.of_str(job))
+        c.close_stdin()
+        if written is .Err(_) {
+            c.abort()
+            return false
+        }
+        child.with { mut now => hold(mut now, c) }
+        true
+    }
+
+    fn ended() -> Option<str> {
+        child.with { mut now =>
+            match std.mem.replace<Option<std.sys.IoChild>>(mut now, .None) {
+                .None => .None
+                .Some(c) => match try c.wait_within(0) {
+                    .Ok(.None) => {
+                        hold(mut now, c)
+                        .None
+                    }
+                    .Ok(.Some(_)) => match try c.close() {
+                        .Ok(out) => .Some(if out.status is .Code { code: 0 } { "" } else if out.stdout != "" { out.stdout } else { "the sending stopped unexpectedly" })
+                        .Err(_) => .Some("the sending stopped unexpectedly")
+                    }
+                    .Err(_) => {
+                        c.abort()
+                        .Some("the mail server took too long")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Stops the message being sent, when the server ends.
+priv fn let_go(move child: std.sync.Mutex<Option<std.sys.IoChild>>) needs { std.sys.Process } {
+    match std.sync.Mutex.into_inner(move child) {
+        .Some(c) => c.abort()
+        .None => ()
+    }
+}
+
+priv fn hold(mut place: Option<std.sys.IoChild>, move c: std.sys.IoChild) needs { std.sys.Process } {
+    match std.mem.replace<Option<std.sys.IoChild>>(mut place, .Some(c)) {
+        .Some(old) => old.abort()
+        .None => ()
+    }
+}
+
+/// Whether `s` can be an address in a message: no spaces, no brackets, and nothing that ends a line.
+pub fn is_email(s: str) -> bool {
+    let at = s.find("@") ?? return false
+    if at == 0 || at + 1 == s.len() || s.len() > 254 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= ' ' || b >= 127 || b == '<' || b == '>' || b == ',' || b == ';' || b == '"' || b == '\\' || (b == '@' && i != at) { return false }
+    }
+    true
+}
+
+/// Leaves a message to be sent. `once` doesn't try again after a failure. `false` if email isn't set up, the address can't be
+/// one, or there is too much already.
+pub fn queue_mail(to: str, subject: str, text: str, once: bool) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if (setting("smtp_host")? ?? "") == "" || !is_email(to) || text.len() > MAIL_BYTES || subject.len() > 500 { return false }
+    if sql"SELECT count(*) FROM mail WHERE status = 'waiting'".scalar<i64>()? >= MAIL_WAITING { return false }
+    let now = now_seconds()
+    let hour = now - 3600
+    if !once && to != (setting("site_email")? ?? "")
+        && sql"SELECT count(*) FROM mail WHERE lower(recipient) = lower($to) AND made > $hour".scalar<i64>()? >= MAIL_PER_HOUR { return false }
+    let tries = if once { MAIL_TRIES - 1 } else { 0 }
+    let _ = sql"INSERT INTO mail(at, made, recipient, subject, text, status, error, tries, due) VALUES(${now_text()}, $now, $to, $subject, $text, 'waiting', '', $tries, $now)".exec()?
+    true
+}
+
+/// The latest messages, newest first.
+pub fn recent_mail() -> Vec<Mail> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, at, recipient, subject, status, error FROM mail ORDER BY id DESC LIMIT 20".query_as<Mail>()?
+}
+
+/// What was being sent when the server stopped is sent again: twice is better than never.
+pub fn resume_mail() needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE mail SET status = 'waiting' WHERE status = 'sending'".exec()?
+}
+
+@derive(sql.Row)
+priv struct Waiting { id: i64, recipient: str, subject: str, text: str }
+
+/// Notes how the last message ended, and starts the next.
+// shortcut: about one message a second; keep several children if that gets too slow.
+pub fn deliver() needs { sql.Db, Courier, std.sys.Clock } fails { sql.Error } {
+    if Courier.ended() is .Some(why) { settle(why)? }
+    if sql"SELECT count(*) FROM mail WHERE status = 'sending'".scalar<i64>()? > 0 { return }
+    let now = now_seconds()
+    let next = sql"SELECT id, recipient, subject, text FROM mail WHERE status = 'waiting' AND due <= $now ORDER BY id LIMIT 1".query_as<Waiting>()?
+    if next.len() == 0 { return }
+    let m = next[0].clone()
+    let _ = sql"UPDATE mail SET status = 'sending', tries = tries + 1 WHERE id = ${m.id}".exec()?
+    let host = setting("smtp_host")? ?? ""
+    if host == "" { return settle("email isn't set up any more")? }
+    let job = MailJob {
+        host,
+        port: std.num.parse_i64(setting("smtp_port")? ?? "") ?? 587,
+        security: setting("smtp_security")? ?? "",
+        user: setting("smtp_user")? ?? "",
+        password: setting("smtp_password")? ?? "",
+        from: setting("smtp_from")? ?? "",
+        name: setting("site_name")? ?? "",
+        reply: setting("site_email")? ?? "",
+        to: m.recipient.clone(),
+        subject: m.subject.clone(),
+        text: m.text.clone(),
+    }
+    if !Courier.start(std.json.encode(job)) { settle("the program that sends couldn't start")? }
+}
+
+/// The text goes once it isn't needed: it can hold a customer's address.
+priv fn settle(why: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if why == "" {
+        let _ = sql"UPDATE mail SET status = 'sent', error = '', text = '' WHERE status = 'sending'".exec()?
+    } else {
+        let said = std.text.replace(why.trim(), "\n", " ")
+        let now = now_seconds()
+        // Again after 5, 10 and 15 minutes: many servers turn a stranger away at first.
+        let _ = sql"UPDATE mail SET status = 'waiting', error = $said, due = $now + 300 * tries WHERE status = 'sending' AND tries < $MAIL_TRIES".exec()?
+        let _ = sql"UPDATE mail SET status = 'failed', error = $said, text = '' WHERE status = 'sending'".exec()?
+    }
+    let _ = sql"DELETE FROM mail WHERE status IN ('sent', 'failed') AND id <= (SELECT max(id) FROM mail) - 1000".exec()?
+}
+
+/// `pocketblood deliver`: sends the message on standard input. Why it failed goes to standard output.
+pub fn send_job(input: str) needs { std.sys.Host } fails { mail.Failed, Fault } {
+    let j = std.json.decode<MailJob>(input) ?? fail Fault.Bad("deliver is for the server's own use")
+    let headers: Vec<(str, str)> = if j.reply == "" { [] } else { [("Reply-To", j.reply.clone())] }
+    let message = mail.Message {
+        from: mail.Address { name: j.name.clone(), address: j.from.clone() },
+        to: [mail.Address { address: j.to.clone() }],
+        subject: j.subject.clone(),
+        html: "",
+        text: j.text.clone(),
+        headers,
+    }
+    let server = mail.Server {
+        host: j.host.clone(),
+        port: j.port.to_u16(),
+        tls: match j.security { "tls" => .Implicit, "none" => .Never, _ => .Required },
+        user: j.user.clone(),
+        password: j.password.clone(),
+        seconds: MAIL_SECONDS,
+    }
+    provide { mail.Sender } { mail.Mailer.send(.Smtp(server), message)? }
+}

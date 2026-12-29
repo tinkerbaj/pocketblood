@@ -1,0 +1,554 @@
+/// The HTTP API: routes, access rules and realtime events.
+namespace pocketblood
+
+const R_REGISTER: u32 = 1
+const R_LOGIN: u32 = 2
+const R_LOGOUT: u32 = 3
+const R_ME: u32 = 4
+const R_ACCOUNTS: u32 = 5
+const R_ACCOUNT: u32 = 6
+const R_COLLECTIONS: u32 = 7
+const R_COLLECTION: u32 = 8
+const R_RECORDS: u32 = 9
+const R_RECORD: u32 = 10
+const R_REALTIME: u32 = 11
+const R_SETTINGS: u32 = 12
+const R_THEMES: u32 = 13
+const R_THEME_FILE: u32 = 14
+const R_PLUGINS: u32 = 15
+const R_PLUGIN: u32 = 16
+const R_PLUGIN_LOG: u32 = 17
+const R_EXT: u32 = 18
+const R_ADMIN: u32 = 19
+const R_SITE: u32 = 20
+const R_UPLOAD: u32 = 21
+const R_UPLOADED: u32 = 22
+const R_PLUGIN_FILE: u32 = 23
+const R_MAIL: u32 = 24
+// The router wants a different id for every method and path, so these are added to the ids above.
+const POST: u32 = 100
+const PUT: u32 = 200
+const PATCH: u32 = 300
+const DELETE: u32 = 400
+const HOME: u32 = 500
+
+pub layer Exchange.Pocket(dir: str): http.Exchange needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Post, "/api/auth/register", R_REGISTER + POST)?
+        b.add(.Post, "/api/auth/login", R_LOGIN + POST)?
+        b.add(.Post, "/api/auth/logout", R_LOGOUT + POST)?
+        b.add(.Get, "/api/auth/me", R_ME)?
+        b.add(.Get, "/api/accounts", R_ACCOUNTS)?
+        b.add(.Delete, "/api/accounts/{id}", R_ACCOUNT + DELETE)?
+        b.add(.Get, "/api/collections", R_COLLECTIONS)?
+        b.add(.Post, "/api/collections", R_COLLECTIONS + POST)?
+        b.add(.Put, "/api/collections/{name}", R_COLLECTION + PUT)?
+        b.add(.Delete, "/api/collections/{name}", R_COLLECTION + DELETE)?
+        b.add(.Get, "/api/collections/{name}/records", R_RECORDS)?
+        b.add(.Post, "/api/collections/{name}/records", R_RECORDS + POST)?
+        b.add(.Get, "/api/collections/{name}/records/{id}", R_RECORD)?
+        b.add(.Patch, "/api/collections/{name}/records/{id}", R_RECORD + PATCH)?
+        b.add(.Delete, "/api/collections/{name}/records/{id}", R_RECORD + DELETE)?
+        b.add_stream(.Get, "/api/realtime", R_REALTIME)?
+        b.add(.Get, "/api/settings", R_SETTINGS)?
+        b.add(.Patch, "/api/settings", R_SETTINGS + PATCH)?
+        b.add(.Get, "/api/mail", R_MAIL)?
+        b.add(.Post, "/api/mail", R_MAIL + POST)?
+        b.add(.Get, "/api/themes", R_THEMES)?
+        b.add(.Get, "/api/themes/{name}/*file", R_THEME_FILE)?
+        b.add(.Put, "/api/themes/{name}/*file", R_THEME_FILE + PUT)?
+        b.add(.Delete, "/api/themes/{name}/*file", R_THEME_FILE + DELETE)?
+        b.add(.Get, "/api/plugins", R_PLUGINS)?
+        b.add(.Get, "/api/plugins/{name}/*file", R_PLUGIN_FILE)?
+        b.add(.Put, "/api/plugins/{name}/*file", R_PLUGIN_FILE + PUT)?
+        b.add(.Delete, "/api/plugins/{name}/*file", R_PLUGIN_FILE + DELETE)?
+        b.add(.Patch, "/api/plugins/{name}", R_PLUGIN + PATCH)?
+        b.add(.Delete, "/api/plugins/{name}", R_PLUGIN + DELETE)?
+        b.add(.Get, "/api/plugin-log", R_PLUGIN_LOG)?
+        b.add(.Post, "/api/files", R_UPLOAD + POST)?
+        b.add(.Get, "/files/{name}", R_UPLOADED)?
+        b.add(.Get, "/x/*path", R_EXT)?
+        b.add(.Post, "/x/*path", R_EXT + POST)?
+        b.add(.Get, "/_/", R_ADMIN + HOME)?
+        b.add(.Get, "/_/*path", R_ADMIN)?
+        b.add(.Get, "/", R_SITE + HOME)?
+        b.add(.Get, "/*path", R_SITE)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(answer) { return .Reply(answer.clone()) }
+        // Whatever comes in this way may change data or files.
+        defer if req.method() != .Get { Kept.changed() }
+        try { kept_answer(dir, meta, req)? } catch {
+            Fault.Bad(m) => refuse(400, "bad_request", m)
+            Fault.Unauthorized => refuse(401, "unauthorized", "sign in first, or check your details")
+            Fault.Forbidden => refuse(403, "forbidden", "you may not do that")
+            Fault.Missing => refuse(404, "not_found", "there is nothing here")
+            Fault.Conflict(m) => refuse(409, "conflict", m)
+            Fault.Internal(m) => refuse(500, "internal", m)
+            sql.Error.Busy | sql.Error.Timeout => refuse(503, "busy", "the database is busy, try again")
+            e => {
+                log_line("server", "database error: $e")
+                refuse(500, "internal", "the database failed")
+            }
+        }
+    }
+}
+
+priv fn refuse(status: u16, code: str, message: str) -> http.Outcome {
+    .Reply(http.Response.error_json(status, code, message))
+}
+
+priv fn json(status: u16, v: std.json.Value) -> http.Outcome { .Reply(http.Response.json(status, v)) }
+
+priv fn done() -> http.Outcome { .Reply(http.Response.no_content()) }
+
+// ---- who may do what ----
+
+priv fn who_asks(req: http.Request) -> Option<Account> needs { sql.Db, std.sys.Clock } fails { Fault, sql.Error } {
+    let .Some(token) = req.bearer() else { return .None }
+    let found = account_of(token)?
+    if found is .None { fail Fault.Unauthorized }
+    found
+}
+
+priv fn is_admin(who: Option<Account>) -> bool { if who is .Some(a) { a.role == "admin" } else { false } }
+
+priv fn need_admin(who: Option<Account>) fails { Fault } { allow("admin", who, "")? }
+
+/// Fails unless `rule` lets `who` act on something `owner` made.
+pub fn allow(rule: str, who: Option<Account>, owner: str) fails { Fault } {
+    if rule == "public" { return }
+    let .Some(a) = who else { fail Fault.Unauthorized }
+    let ok = a.role == "admin" || rule == "auth" || (rule == "owner" && a.id == owner)
+    if !ok { fail Fault.Forbidden }
+}
+
+// ---- realtime ----
+
+/// Topics carry the list rule they were joined under, so a stream opened under an older, looser
+/// rule hears nothing after the rule changes.
+priv fn record_topic(c: Collection, owner: str) -> str {
+    if c.rules.list == "owner" { "${c.name}:owner:$owner" } else { "${c.name}:${c.rules.list}" }
+}
+
+/// Tells listeners that a record changed. Only its id is sent: they fetch it under the view rule.
+pub fn announce(c: Collection, r: Record, action: str) needs { http.SseHub } {
+    let data = std.json.object()
+    data.push("collection", .Str(c.name.clone()))
+    data.push("action", .Str(action.clone()))
+    data.push("id", .Str(r.id.clone()))
+    let frame = http.SseFrame { event: "record", data: data.finish().encode() }
+    let topic = record_topic(c, r.owner)
+    let admin_topic = "${c.name}:admin"
+    let _ = http.SseHub.publish(topic, frame)
+    if topic != admin_topic { let _ = http.SseHub.publish(admin_topic, frame) }
+}
+
+priv fn open_stream(meta: http.RequestMeta, topics: str, who: Option<Account>) -> http.Outcome
+    needs { sql.Db, http.SseHub } fails { Fault, sql.Error }
+{
+    let wanted: Vec<str> = []
+    for name in topics.split(",") {
+        if name == "_theme" { wanted.push("_theme"); continue }
+        let c = collection(name)?
+        let id = if who is .Some(a) { a.id.clone() } else { "" }
+        allow(c.rules.list, who, id)?
+        wanted.push(if is_admin(who) { "$name:admin" } else { record_topic(c, id) })
+    }
+    for t in wanted {
+        if !http.SseHub.subscribe(meta.conn_id, t) { fail Fault.Bad("too many topics") }
+    }
+    .Sse { head: http.ResponseHead.sse() }
+}
+
+/// Watches the active theme's files, and tells open pages when one changes or the theme switches.
+pub layer Ticker.Themes(dir: str): http.Ticker needs { sql.Db, http.SseHub, Kept, Courier, std.sys.Clock, std.sys.Fs } {
+    let others: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    let last: std.sync.Mutex<str> = std.sync.Mutex.new("")
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        // If the database is busy, the next second will do.
+        let _ = try deliver()
+        let name = active_theme(dir)
+        let now = "${fingerprint("$dir/themes/$name")}${fingerprint("$dir/plugins")}"
+        let changed = last.with { mut l =>
+            let differs = l != now && l != ""
+            l = now.clone()
+            differs
+        }
+        // Another program may have written to the database, and the admin UI is made of files too.
+        let other = fingerprint("$dir/admin")
+        for file in ["pocketblood.db", "pocketblood.db-wal"] {
+            let st = std.sys.Fs.stat("$dir/data/$file") ?? continue
+            other.push("${st.len}:${st.modified.ns}|")
+        }
+        let differs = others.with { mut o => let d = o != other; o = other.clone(); d }
+        if differs || changed { Kept.changed() }
+        if changed {
+            let _ = http.SseHub.publish("_theme", http.SseFrame { event: "theme", data: name })
+        }
+        .Continue
+    }
+}
+
+// ---- requests ----
+
+@derive(std.Json)
+priv struct Credentials { email: str, password: str }
+
+@derive(std.Json)
+priv struct Settings {
+    theme: Option<str> = .None, allow_signup: Option<bool> = .None,
+    site_name: Option<str> = .None, site_description: Option<str> = .None, site_url: Option<str> = .None, site_email: Option<str> = .None,
+    logo: Option<str> = .None, icon: Option<str> = .None,
+    smtp_host: Option<str> = .None, smtp_port: Option<i64> = .None, smtp_security: Option<str> = .None, smtp_user: Option<str> = .None,
+    /// Only comes in. What goes out is whether there is one.
+    smtp_password: Option<str> = .None, smtp_password_set: Option<bool> = .None, smtp_from: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct TestMail { to: str }
+
+@derive(std.Json)
+priv struct Toggle { enabled: bool }
+
+@derive(std.Json)
+priv struct Theme { name: str, files: Vec<str>, active: bool }
+
+priv fn body_as<T: std.Json>(req: http.Request) -> T fails { Fault } {
+    std.json.decode_bytes<T>(req.body_bytes()) ?? fail Fault.Bad("the body isn't the expected JSON")
+}
+
+priv fn part(req: http.Request, i: u64) -> str { req.param(i) ?? "" }
+
+priv fn query_pairs(req: http.Request) -> Vec<(str, str)> fails { Fault } {
+    let text = std.text.from_utf8_slice(req.query()) ?? fail Fault.Bad("the query isn't valid text")
+    if text == "" { return [] }
+    http.parse_query_pairs(text) ?? fail Fault.Bad("the query isn't valid")
+}
+
+priv fn named(req: http.Request) -> str fails { Fault } {
+    let name = part(req, 0)
+    if !valid_name(name) { fail Fault.Bad("names use letters, digits, _ and -, and start with a letter") }
+    name
+}
+
+/// Pages, theme files, plugin answers and the admin UI come from memory if nothing has changed.
+priv fn kept_answer(dir: str, meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let id = req.route_id() % 100
+    if req.method() != .Get || (id != R_SITE && id != R_EXT && id != R_ADMIN) || req.bearer() is .Some(_) { return answer(dir, meta, req)? }
+    let zip = (req.header("Accept-Encoding") ?? "").contains("gzip")
+    let key = hex(std.crypto.sha256("$zip ${std.text.from_utf8_lossy(req.path())}?${std.text.from_utf8_lossy(req.query())}"))
+    let page = Kept.page(key) ?? {
+        let turn = Kept.turn()
+        let .Reply(made) = answer(dir, meta, req)? else { fail Fault.Internal("no answer") }
+        let ready = packed(made, zip)
+        if Kept.turn() == turn { Kept.keep_page(key, ready) }
+        ready
+    }
+    if page.tag != "" && (req.header("If-None-Match") ?? "").contains(page.tag) {
+        page.answer.status = 304
+        page.answer.body = .Empty
+    }
+    .Reply(page.answer)
+}
+
+priv fn answer(dir: str, meta: http.RequestMeta, req: http.Request) -> http.Outcome
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let id = req.route_id() % 100
+    if id == R_SITE { return .Reply(finish_page(dir, "/${part(req, 0)}", site_answer(dir, req)?)?) }
+    if id == R_ADMIN {
+        let file = part(req, 0)
+        // The admin UI borrows the active theme's colors.
+        if file == "theme.css" { return .Reply(serve_file("$dir/themes/${active_theme(dir)}/public", file)) }
+        return .Reply(serve_file("$dir/admin", file)
+            .with_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob: https:; frame-ancestors 'none'"))
+    }
+    // Uploaded files never change, because each upload gets a new name.
+    if id == R_UPLOADED { return .Reply(serve_file("$dir/data/files", part(req, 0), "public, max-age=31536000, immutable")) }
+    let who = who_asks(req)?
+    let method = req.method()
+    match id {
+        R_REGISTER => {
+            if setting("allow_signup")? != .Some("true") { fail Fault.Forbidden }
+            let c = body_as<Credentials>(req)?
+            .Reply(http.Response.json(201, add_account(c.email, c.password, "user")?))
+        }
+        R_LOGIN => {
+            let c = body_as<Credentials>(req)?
+            let out = std.json.object()
+            out.push("token", .Str(login(c.email, c.password)?))
+            json(200, out.finish())
+        }
+        R_LOGOUT => {
+            if req.bearer() is .Some(token) { logout(token)? }
+            done()
+        }
+        R_ME => {
+            let .Some(a) = who else { fail Fault.Unauthorized }
+            .Reply(http.Response.json(200, a))
+        }
+        R_ACCOUNTS => {
+            need_admin(who)?
+            .Reply(http.Response.json(200, accounts()?))
+        }
+        R_ACCOUNT => {
+            need_admin(who)?
+            if who is .Some(a) {
+                if a.id == part(req, 0) { fail Fault.Bad("you can't delete the account you're using") }
+            }
+            remove_account(part(req, 0))?
+            done()
+        }
+        R_COLLECTIONS => {
+            need_admin(who)?
+            if method == .Get { return .Reply(http.Response.json(200, collections()?)) }
+            let c = body_as<Collection>(req)?
+            add_collection(c)?
+            .Reply(http.Response.json(201, c))
+        }
+        R_COLLECTION => {
+            need_admin(who)?
+            if method == .Delete {
+                remove_collection(part(req, 0))?
+                return done()
+            }
+            let c = body_as<Collection>(req)?
+            if c.name != part(req, 0) { fail Fault.Bad("a collection can't be renamed") }
+            change_collection(c)?
+            .Reply(http.Response.json(200, c))
+        }
+        R_RECORDS => records_answer(dir, req, who)?
+        R_RECORD => record_answer(dir, req, who)?
+        R_REALTIME => {
+            let topics = ""
+            for q in query_pairs(req)? {
+                if q.0 == "topics" { topics = q.1.clone() }
+            }
+            open_stream(meta, topics, who)?
+        }
+        R_SETTINGS => {
+            need_admin(who)?
+            if method == .Patch {
+                let s = body_as<Settings>(req)?
+                if s.theme is .Some(t) {
+                    if !valid_name(t) || !(std.sys.Fs.exists("$dir/themes/$t") ?? false) { fail Fault.Bad("there is no theme '$t'") }
+                    set_setting("theme", t)?
+                }
+                if s.allow_signup is .Some(on) { set_setting("allow_signup", if on { "true" } else { "false" })? }
+                change_site(s)?
+            }
+            .Reply(http.Response.json(200, Settings {
+                theme: .Some(active_theme(dir)),
+                allow_signup: .Some(setting("allow_signup")? == .Some("true")),
+                site_name: setting("site_name")?, site_description: setting("site_description")?,
+                site_url: setting("site_url")?, site_email: setting("site_email")?,
+                logo: setting("logo")?, icon: setting("icon")?,
+                smtp_host: setting("smtp_host")?, smtp_port: .Some(std.num.parse_i64(setting("smtp_port")? ?? "") ?? 587),
+                smtp_security: .Some(setting("smtp_security")? ?? "starttls"), smtp_user: setting("smtp_user")?,
+                smtp_password_set: .Some((setting("smtp_password")? ?? "") != ""), smtp_from: setting("smtp_from")?,
+            }))
+        }
+        R_MAIL => {
+            need_admin(who)?
+            if method == .Post {
+                let to = body_as<TestMail>(req)?.to
+                if !is_email(to) { fail Fault.Bad("enter a valid email address") }
+                let name = setting("site_name")? ?? "PocketBlood"
+                if !queue_mail(to, "Test email from $name", "This is a test. If you can read it, $name can send email.\n", true)? {
+                    fail Fault.Bad("save a mail server first")
+                }
+            }
+            .Reply(http.Response.json(200, recent_mail()?))
+        }
+        R_THEMES => {
+            need_admin(who)?
+            let active = active_theme(dir)
+            let out: Vec<Theme> = []
+            for name in names_in("$dir/themes", "") {
+                if valid_name(name) {
+                    out.push(Theme { files: files_in("$dir/themes/$name"), active: name == active, name: name.clone() })
+                }
+            }
+            .Reply(http.Response.json(200, out))
+        }
+        R_THEME_FILE => {
+            need_admin(who)?
+            let root = "$dir/themes/${named(req)?}"
+            let file = part(req, 1)
+            if !safe_path(file) { fail Fault.Bad("that file name isn't allowed") }
+            file_answer(req, root, file)?
+        }
+        R_UPLOAD => {
+            need_admin(who)?
+            let ending = image_ending(req.body_bytes()) ?? fail Fault.Bad("only PNG, JPEG and WebP images can be uploaded")
+            let name = "${random_hex(16)?}.$ending"
+            // shortcut: replaced images stay on disk; add a cleanup if data/files grows too large.
+            let _ = file_answer(req, "$dir/data/files", name)?
+            let out = std.json.object()
+            out.push("url", .Str("/files/$name"))
+            json(201, out.finish())
+        }
+        R_PLUGINS => {
+            need_admin(who)?
+            .Reply(http.Response.json(200, plugins(dir)?))
+        }
+        R_PLUGIN => {
+            need_admin(who)?
+            let name = named(req)?
+            if method == .Patch {
+                set_plugin_enabled(name, body_as<Toggle>(req)?.enabled)?
+                return done()
+            }
+            let root = "$dir/plugins/$name"
+            if !(std.sys.Fs.exists(root) ?? false) { fail Fault.Missing }
+            try { std.sys.Fs.remove_tree(root)? } catch { _ => fail Fault.Internal("the plugin couldn't be deleted") }
+            // A plugin made later under the same name starts turned on.
+            set_plugin_enabled(name, true)?
+            done()
+        }
+        R_PLUGIN_FILE => {
+            need_admin(who)?
+            let root = "$dir/plugins/${named(req)?}"
+            let file = part(req, 1)
+            if !safe_path(file) { fail Fault.Bad("that file name isn't allowed") }
+            if method == .Put && file.ends_with(".lua") {
+                let problem = compile_error(req.body_bytes())
+                if problem != "" { fail Fault.Bad("not saved: $problem") }
+            }
+            file_answer(req, root, file)?
+        }
+        R_PLUGIN_LOG => {
+            need_admin(who)?
+            .Reply(http.Response.json(200, plugin_log()?))
+        }
+        R_EXT => {
+            let body = std.text.from_utf8_slice(req.body_bytes()) ?? fail Fault.Bad("the body isn't UTF-8 text")
+            if method != .Post {
+                if public_file(dir, part(req, 0))? is .Some(file) { return .Reply(file) }
+            }
+            let verb = if method == .Post { "POST" } else { "GET" }
+            let found = run_route(dir, verb, "/${part(req, 0)}", query_pairs(req)?, body, who)?
+            .Reply(finish_page(dir, "/x/${part(req, 0)}", found ?? fail Fault.Missing)?)
+        }
+        _ => fail Fault.Missing
+    }
+}
+
+/// The public site. The theme's `public/` files come first, then plugin routes (so `/blog` is `/x/blog`), then
+/// `site(...)` functions. Only the homepage asks plugins first, and a plugin that fails there leaves
+/// the theme's own homepage in place.
+priv fn site_answer(dir: str, req: http.Request) -> http.Response
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let path = part(req, 0)
+    let theme = "$dir/themes/${active_theme(dir)}/public"
+    if path == "" {
+        if run_route(dir, "SITE", "/", [], "", .None)? is .Some(home) {
+            if home.status == 200 { return home }
+        }
+        return serve_file(theme, path)
+    }
+    let file = serve_file(theme, path)
+    if file.status != 404 { return file }
+    let query = query_pairs(req)?
+    if run_route(dir, "GET", "/$path", query, "", .None)? is .Some(page) { return page }
+    run_route(dir, "SITE", "/$path", query, "", .None)? ?? file
+}
+
+/// Passes an HTML answer through the plugins' `page` hooks. Anything else stays as it is.
+priv fn finish_page(dir: str, path: str, move answer: http.Response) -> http.Response
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error }
+{
+    if !answer.content_type.starts_with("text/html") { return answer }
+    let html = std.text.from_utf8_lossy(answer.body.as_bytes())
+    answer.body = .Text(dressed(run_page(dir, path, html)?)?)
+    answer
+}
+
+/// Reads, replaces or deletes one file under `root`. The caller has checked `file` and the account.
+priv fn file_answer(req: http.Request, root: str, file: str) -> http.Outcome needs { std.sys.Fs } fails { Fault } {
+    let path = "$root/$file"
+    if req.method() == .Get {
+        let bytes = read_file(path) ?? fail Fault.Missing
+        // Always plain text, so an editor preview never runs as a page.
+        return .Reply(http.Response.bytes(200, bytes).with_content_type("text/plain; charset=utf-8"))
+    }
+    try {
+        if req.method() != .Delete {
+            std.sys.Fs.make_dir_all(path[..path.rfind("/") ?? 0])?
+            std.sys.Fs.write_atomic(path, req.body_bytes())?
+        } else {
+            std.sys.Fs.remove(path)?
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { fail Fault.Missing }
+            fail Fault.Internal("the file couldn't be changed")
+        }
+    }
+    done()
+}
+
+priv fn records_answer(dir: str, req: http.Request, who: Option<Account>) -> http.Outcome
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let c = collection(part(req, 0))?
+    let me = if who is .Some(a) { a.id.clone() } else { "" }
+    if req.method() == .Post {
+        allow(c.rules.create, who, me)?
+        let input = run_before(dir, "before_create", c, parse_object(req.body_bytes())?, .Null, who)?
+        let r = add_record(c, me, input)?
+        announce(c, r, "create")
+        run_after(dir, "after_create", c, r.to_json(c), who)?
+        return json(201, r.to_json(c))
+    }
+    allow(c.rules.list, who, me)?
+    let q = Listing {}
+    if c.rules.list == "owner" && !is_admin(who) { q.owner = .Some(me.clone()) }
+    for p in query_pairs(req)? {
+        match p.0 {
+            "page" => q.page = std.num.parse_u64(p.1) ?? fail Fault.Bad("'page' must be a number")
+            "per_page" => q.per_page = std.num.parse_u64(p.1) ?? fail Fault.Bad("'per_page' must be a number")
+            "sort" => q.sort = p.1.clone()
+            _ => q.filters.push((p.0.clone(), p.1.clone()))
+        }
+    }
+    let (rows, total) = list_records(c, q)?
+    let items: Vec<std.json.Value> = []
+    for r in rows { items.push(r.to_json(c)) }
+    let out = std.json.object()
+    out.push("total", std.json.Value.from_i64(total))
+    out.push("page", std.json.Value.from_u64(q.page))
+    out.push("items", json_list(items))
+    json(200, out.finish())
+}
+
+priv fn record_answer(dir: str, req: http.Request, who: Option<Account>) -> http.Outcome
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let c = collection(part(req, 0))?
+    let old = get_record(c, part(req, 1))?
+    let method = req.method()
+    if method == .Patch {
+        allow(c.rules.update, who, old.owner)?
+        let input = run_before(dir, "before_update", c, parse_object(req.body_bytes())?, old.to_json(c), who)?
+        let r = change_record(c, old, input)?
+        announce(c, r, "update")
+        run_after(dir, "after_update", c, r.to_json(c), who)?
+        return json(200, r.to_json(c))
+    }
+    if method == .Delete {
+        allow(c.rules.delete, who, old.owner)?
+        let _ = run_before(dir, "before_delete", c, old.to_json(c), old.to_json(c), who)?
+        remove_record(old.id)?
+        announce(c, old, "delete")
+        run_after(dir, "after_delete", c, old.to_json(c), who)?
+        return done()
+    }
+    allow(c.rules.view, who, old.owner)?
+    json(200, old.to_json(c))
+}

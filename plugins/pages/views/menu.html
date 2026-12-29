@@ -1,0 +1,2 @@
+{{! items: label, url (may be empty), current, id, and subs if group is set. This goes inside the page's <nav aria-label="Site"> }}
+{{#items}}{{^group}}{{> link}} {{/group}}{{#group}}<span class="menu-group">{{#url}}{{> link}}{{/url}}<button type="button" class="menu-open" popovertarget="menu-{{id}}"{{#url}} aria-label="More in {{label}}"{{/url}}>{{^url}}{{label}} {{/url}}<span aria-hidden="true">▾</span></button><ul class="menu-sub" popover id="menu-{{id}}">{{#subs}}<li>{{> link}}</li>{{/subs}}</ul></span> {{/group}}{{/items}}

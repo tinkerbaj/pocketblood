@@ -1,0 +1,116 @@
+/// The site's own name, logo and other settings: how they are checked, and how pages get them.
+namespace pocketblood
+
+/// Comes before the theme's stylesheet, so a theme can change it with `.logo`.
+const LOGO_STYLE: str = "<style>img.logo{display:block;height:2.75rem;width:auto;max-width:min(14rem,60vw);object-fit:contain}.site-logo{display:block;width:fit-content;margin:.75rem 0}</style>"
+
+priv fn line_of(v: str, what: str, max: u64) -> str fails { Fault } {
+    let s = v.trim().clone()
+    if s.len() > max { fail Fault.Bad("the $what is too long") }
+    for i in 0..s.len() { if s.byte(i) < ' ' || s.byte(i) == 127 { fail Fault.Bad("the $what must be one line") } }
+    s
+}
+
+priv fn address_of(v: str, what: str) -> str fails { Fault } {
+    let s = line_of(v, what, 254)?
+    if s != "" && !is_email(s) { fail Fault.Bad("the $what must be an email address") }
+    s
+}
+
+/// An uploaded image, or none.
+priv fn picture_of(v: str) -> str fails { Fault } {
+    if v == "" { return "" }
+    if !v.starts_with("/files/") || !safe_path(v[7..v.len()]) || v.contains("\"") || v.contains("&") || v.contains("<") { fail Fault.Bad("upload the image first") }
+    v.clone()
+}
+
+/// Checks everything before it writes anything.
+priv fn change_site(s: Settings) needs { sql.Db } fails { Fault, sql.Error } {
+    let new: Vec<(str, str)> = []
+    if s.site_name is .Some(v) { new.push(("site_name", line_of(v, "site name", 200)?)) }
+    if s.site_description is .Some(v) { new.push(("site_description", line_of(v, "description", 500)?)) }
+    if s.site_url is .Some(v) {
+        let url = line_of(v, "site address", 200)?
+        while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+        if url != "" && ((!url.starts_with("https://") && !url.starts_with("http://")) || url.contains(" ")) { fail Fault.Bad("the site address must start with https:// or http://") }
+        new.push(("site_url", url))
+    }
+    if s.site_email is .Some(v) { new.push(("site_email", address_of(v, "contact email")?)) }
+    if s.logo is .Some(v) { new.push(("logo", picture_of(v)?)) }
+    if s.icon is .Some(v) { new.push(("icon", picture_of(v)?)) }
+    if s.smtp_port is .Some(n) {
+        if n < 1 || n > 65535 { fail Fault.Bad("the port must be from 1 to 65535") }
+        new.push(("smtp_port", "$n"))
+    }
+    if s.smtp_security is .Some(v) {
+        if v != "starttls" && v != "tls" && v != "none" { fail Fault.Bad("the security must be starttls, tls or none") }
+        new.push(("smtp_security", v.clone()))
+    }
+    if s.smtp_user is .Some(v) { new.push(("smtp_user", line_of(v, "user name", 254)?)) }
+    if s.smtp_host is .Some(v) {
+        let host = line_of(v, "mail server", 253)?
+        for i in 0..host.len() {
+            let b = host.byte(i)
+            let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == ':'
+            if !plain { fail Fault.Bad("the mail server must be a name such as smtp.example.com") }
+        }
+        let from = address_of(s.smtp_from ?? setting("smtp_from")? ?? "", "sender address")?
+        if host != "" && from == "" { fail Fault.Bad("enter the address that emails come from") }
+        // The password was given for the old server, so it doesn't go to another.
+        if host != (setting("smtp_host")? ?? "") { new.push(("smtp_password", "")) }
+        new.push(("smtp_host", host))
+    }
+    if s.smtp_from is .Some(v) { new.push(("smtp_from", address_of(v, "sender address")?)) }
+    if s.smtp_password is .Some(v) { new.push(("smtp_password", line_of(v, "password", 500)?)) }
+    for (key, value) in new { set_setting(key, value)? }
+}
+
+pub fn escaped(s: str) -> str {
+    let out = std.text.replace(s, "&", "&amp;")
+    out = std.text.replace(out, "<", "&lt;")
+    out = std.text.replace(out, ">", "&gt;")
+    std.text.replace(out, "\"", "&quot;")
+}
+
+/// Puts the site's name, icon, description and logo into a finished page. The name goes into every element marked
+/// `data-shop-name`, and the logo into the first link with that mark. A page without one gets the logo above its menu.
+pub fn dressed(html: str) -> str needs { sql.Db } fails { sql.Error } {
+    let name = escaped(setting("site_name")? ?? "")
+    let about = escaped(setting("site_description")? ?? "")
+    let logo = setting("logo")? ?? ""
+    let icon = setting("icon")? ?? ""
+    let image = if logo == "" { "" } else { "<img class=\"logo\" src=\"$logo\" alt=\"${if name == "" { "Home" } else { name }}\">" }
+    let out = html.clone()
+    if (try html.find("</title>")) is .Ok(end) {
+        let head = "</title>"
+        if name != "" && !html[0..end].contains(name) { head = " – $name</title>" }
+        if about != "" && !html.contains("name=\"description\"") { head.push("<meta name=\"description\" content=\"$about\">") }
+        if icon != "" { head.push("<link rel=\"icon\" href=\"$icon\">") }
+        if logo != "" { head.push(LOGO_STYLE) }
+        out = "${html[0..end]}$head${html[end + 8..html.len()]}"
+    }
+    if name == "" && logo == "" { return out }
+    let at: u64 = 0
+    let placed = logo == ""
+    loop {
+        let mark = out.find_from("data-shop-name", at) ?? break
+        at = mark + 14
+        let tag = out[0..mark].rfind("<") ?? continue
+        // Only inside a tag. In text, the last tag before it is closed.
+        if out[tag..mark].contains(">") { continue }
+        let open = out.find_from(">", mark) ?? break
+        let close = out.find_from("<", open) ?? break
+        let into = name.clone()
+        if !placed && out[tag..mark].starts_with("<a ") {
+            into = image.clone()
+            placed = true
+        }
+        if into == "" { continue }
+        out = "${out[0..open + 1]}$into${out[close..out.len()]}"
+        at = open + 1 + into.len()
+    }
+    if !placed {
+        if (try out.find("<nav aria-label=\"Site\"")) is .Ok(menu) { out = "${out[0..menu]}<a class=\"site-logo\" href=\"/\">$image</a>${out[menu..out.len()]}" }
+    }
+    out
+}

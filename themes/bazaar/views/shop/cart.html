@@ -1,0 +1,18 @@
+{{! public/shop.js fills in #lines and sends #checkout: keep the ids and the names of the fields }}
+<h1>Cart</h1>
+<p role="status" id="cart-status">Loading your cart…</p>
+<noscript><p>The cart needs JavaScript.</p></noscript>
+<div id="cart" hidden>
+<div id="lines"></div>
+<div class="checkout">
+<h2>Your details</h2>
+<form id="checkout">
+<label>Name <input name="name" autocomplete="name" maxlength="200" required></label>
+<label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+<label>Phone (optional) <input name="phone" type="tel" autocomplete="tel" maxlength="50"></label>
+<label>Delivery address <textarea name="address" autocomplete="street-address" rows="3" maxlength="1000" required></textarea></label>
+<label>Note (optional) <textarea name="note" rows="2" maxlength="1000"></textarea></label>
+<button>Place order</button>
+</form>
+</div>
+</div>

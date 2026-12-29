@@ -1,0 +1,81 @@
+/// What is kept in memory so it isn't made again: finished answers, and plugins that have started.
+///
+/// Plugins can't see the clock, cookies or the visitor's headers, so without a sign-in an answer
+/// depends only on its address, the database and the files. `changed` forgets everything when one of
+/// those may have changed: on every request that isn't a GET, every write by a plugin, and every
+/// change to a file, which `Ticker.Themes` looks for each second.
+namespace pocketblood
+
+const KEEP_BYTES: u64 = 33_554_432
+const KEEP_ONE: u64 = 524_288
+/// Smaller texts don't get shorter by more than the headers cost.
+const ZIP_FROM: u64 = 400
+
+pub struct Started { pub vm: lua.Vm, pub hears: Vec<str> }
+
+pub struct Page { pub answer: http.Response, pub tag: str }
+
+priv struct Memory { turn: u64, bytes: u64, pages: std.Map<str, Page>, plugins: std.Map<str, Started> }
+
+pub service Kept {
+    /// Goes up with every change. An answer made while it went up isn't kept.
+    fn turn() -> u64
+    fn page(key: str) -> Option<Page>
+    fn keep_page(key: str, page: Page)
+    fn plugin(name: str) -> Option<lua.Vm>
+    fn hears(name: str, what: str) -> Option<bool>
+    fn keep_plugin(name: str, started: Started)
+    fn changed()
+    /// Something was logged. The answer being made isn't kept, so it is logged each time.
+    fn noted()
+}
+
+pub layer Kept.Memory(): Kept {
+    let all: std.sync.Mutex<Memory> = std.sync.Mutex.new(Memory { turn: 0, bytes: 0, pages: std.Map.new(), plugins: std.Map.new() })
+
+    fn turn() -> u64 { all.with { mut m => m.turn } }
+    fn page(key: str) -> Option<Page> { all.with { mut m => m.pages.get_cloned_str(key) } }
+    fn keep_page(key: str, page: Page) {
+        let size = page.answer.body.len() + key.len() + 500
+        if size > KEEP_ONE { return }
+        all.with { mut m =>
+            // Made-up addresses can't fill the memory: a full one starts over.
+            if m.bytes + size > KEEP_BYTES { m.pages.clear(); m.bytes = 0 }
+            m.bytes += size
+            m.pages.insert(key.clone(), page.clone())
+        }
+    }
+    fn plugin(name: str) -> Option<lua.Vm> {
+        all.with { mut m => if m.plugins.get_view_str(name) is .Some(s) { .Some(s.vm.clone()) } else { .None } }
+    }
+    fn hears(name: str, what: str) -> Option<bool> {
+        all.with { mut m => if m.plugins.get_view_str(name) is .Some(s) { .Some(s.hears.contains(what)) } else { .None } }
+    }
+    fn keep_plugin(name: str, started: Started) { all.with { mut m => m.plugins.insert(name.clone(), started.clone()) } }
+    fn changed() { all.with { mut m => m.turn += 1; m.bytes = 0; m.pages.clear(); m.plugins.clear() } }
+    fn noted() { all.with { mut m => m.turn += 1 } }
+}
+
+/// Makes `answer` ready to send: compressed if it is text and the browser can, and with a tag that
+/// lets a browser that already has it skip the download.
+pub fn packed(move answer: http.Response, zip: bool) -> Page {
+    if answer.status != 200 { return Page { answer, tag: "" } }
+    let kind = answer.content_type.clone()
+    let is_text = kind.starts_with("text/") || kind.starts_with("application/json") || kind == "image/svg+xml"
+    let tag = "W/\"${hex(std.crypto.sha256(answer.body.as_bytes())[..12])}\""
+    if is_text {
+        if zip && answer.body.len() >= ZIP_FROM { answer.body = .Bytes(gzip(answer.body.as_bytes())); answer = answer.with_header("Content-Encoding", "gzip") }
+        answer = answer.with_header("Vary", "Accept-Encoding")
+    }
+    if !answer.headers.contains("Cache-Control") { answer = answer.with_header("Cache-Control", "no-cache") }
+    Page { answer: answer.with_header("ETag", tag), tag }
+}
+
+pub fn gzip(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+    std.compress.deflate.deflate_into(data, mut out)
+    for n in [std.hash.crc32(data), (data.len() & 0xffff_ffff).to_u32()] {
+        for shift in [0u32, 8u32, 16u32, 24u32] { out.push(((n >> shift) & 0xff).to_u8()) }
+    }
+    out
+}

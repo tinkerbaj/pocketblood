@@ -1,0 +1,15 @@
+{{! The frame of every page: title, plugin, head (what the plugin needs), nav and content.
+A theme can have one for the whole site at views/layout.html, without a plugin folder. }}
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/style.css">
+{{> head}}
+<main class="blog">
+{{> nav}}
+{{{content}}}
+</main>
+</html>

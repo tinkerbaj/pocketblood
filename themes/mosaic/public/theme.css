@@ -1,0 +1,16 @@
+/* Design tokens. The site and the admin UI both use them. */
+@font-face { font-family: "Adwaita Sans"; src: url("/fonts/adwaita-sans.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #eef1f4;
+  --text: #0e1217;
+  --muted: #59626d;
+  --line: #d5dae0;
+  --accent: #1238f0;
+  --on-accent: #ffffff;
+  --radius: 0;
+  --round: 0;
+  --edge: clamp(1rem, 2.5vw, 2.5rem);
+  --font: "Adwaita Sans", system-ui, sans-serif;
+}

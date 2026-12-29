@@ -1,0 +1,13 @@
+{{! title, products (each a record with id, name, price, image, sold_out), category (if one is shown: name, text, image), categories, base (this list's address), previous and next (page numbers) }}
+<h1>{{title}}</h1>
+{{> categories}}
+{{^products}}
+<p>There is nothing for sale right now.</p>
+{{/products}}
+<ul class="products">
+{{#products}}
+<li><a href="{{url}}">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}<strong>{{name}}</strong></a><p>{{price}}</p>{{#sold_out}}<p class="stock">Sold out</p>{{/sold_out}}</li>
+{{/products}}
+</ul>
+{{#previous}}<nav aria-label="Pages"><a rel="prev" href="{{base}}?page={{previous}}">Previous</a> {{#next}}<a rel="next" href="{{base}}?page={{next}}">Next</a>{{/next}}</nav>{{/previous}}
+{{^previous}}{{#next}}<nav aria-label="Pages"><a rel="next" href="{{base}}?page={{next}}">Next</a></nav>{{/next}}{{/previous}}

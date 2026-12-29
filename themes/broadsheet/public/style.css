@@ -1,0 +1,27 @@
+/* A newspaper: serif type, ruled lines, and dates in a side column. */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1.125rem/1.6 var(--font); }
+main { max-width: 64rem; margin: 0 auto; padding: 1rem 1.25rem 5rem; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+nav { display: flex; gap: 1.5rem; }
+nav a { padding: .625rem 0; color: var(--text); }
+nav[aria-label=Site] { border-bottom: 1px solid var(--text); }
+h1 { margin: 0; padding: 1.5rem 0; border-bottom: 5px double var(--text); font-size: clamp(2.5rem, 8vw, 5.5rem); font-weight: 700; line-height: 1; letter-spacing: -.02em; text-wrap: balance; overflow-wrap: break-word; }
+h2 { margin: 0; font-size: 1.625rem; line-height: 1.2; text-wrap: balance; overflow-wrap: break-word; }
+h2 a { color: inherit; text-decoration: none; }
+h2 a:hover { text-decoration: underline; }
+p { max-width: 38rem; }
+time { color: var(--muted); font-size: 1rem; font-style: italic; }
+.home p { font-size: 1.375rem; line-height: 1.5; }
+.blog > article:not(.post) { display: grid; gap: .25rem 2rem; padding: 1.5rem 0; border-bottom: 1px solid var(--line); }
+.blog > article:not(.post) p { margin: 0; }
+.post h1 { font-size: clamp(2.25rem, 6vw, 4rem); }
+.post time { display: block; padding: .5rem 0 1.5rem; }
+.post p { margin: 0 0 1rem; hyphens: auto; }
+.post h2 { margin: 1.5rem 0 .5rem; break-after: avoid; }
+@media (min-width: 48rem) {
+  .blog > article:not(.post) { grid-template-columns: 11rem 1fr; }
+  .blog > article:not(.post) > * { grid-column: 2; }
+  .blog > article:not(.post) > time { grid-area: 1 / 1; padding-top: .375rem; }
+}

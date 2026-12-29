@@ -1,0 +1,10 @@
+{{! A product: id, name, price, image, sold_out, max (the most one can order), and description, which is finished HTML }}
+<div class="product">{{#image}}<img src="{{image}}" alt="{{name}}" loading="lazy">{{/image}}<div><h1>{{name}}</h1>
+<p class="price">{{price}}</p>
+{{#sold_out}}<p class="stock">Sold out</p>{{/sold_out}}
+{{^sold_out}}
+<form data-add="{{id}}"><label>Quantity <input name="qty" type="number" min="1" max="{{max}}" value="1" required></label> <button>Add to cart</button></form>
+<p role="status"></p>
+{{/sold_out}}
+{{#has_categories}}<p class="stock">In {{#categories}}<a href="{{url}}">{{name}}</a> {{/categories}}</p>{{/has_categories}}
+<p>{{{description}}}</p></div></div>

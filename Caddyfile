@@ -1,0 +1,10 @@
+# HTTPS and HTTP/2 in front of PocketBlood, for this computer: https://localhost:8443
+# Run `caddy run` in this folder while `./pocketblood serve` is running.
+{
+	# Redirects would need port 80, which takes root.
+	auto_https disable_redirects
+}
+
+localhost:8443 {
+	reverse_proxy 127.0.0.1:8090
+}

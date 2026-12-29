@@ -1,0 +1,15 @@
+/* Only in the editor. */
+[data-id] { cursor: pointer; }
+[data-field] { cursor: text; white-space: pre-wrap; }
+[data-field]:focus { outline: none; }
+[data-id]:hover { outline: 1px dashed #5b8def; outline-offset: 3px; }
+[data-id].selected { outline: 2px solid #2f6fed; outline-offset: 3px; box-shadow: 0 0 0 3px rgb(255 255 255 / .7); }
+[data-field]:not([data-empty=""]):empty::before { content: attr(data-empty); opacity: .6; }
+.b-link[data-field] { min-width: 4rem; }
+.b-note { padding: 1.5rem; border: 1px dashed currentColor; border-radius: var(--radius); text-align: center; }
+.b-spacer { background: repeating-linear-gradient(45deg, transparent 0 8px, rgb(47 111 237 / .15) 8px 9px); }
+.b-column { min-height: 4rem; }
+:is(.b-column, .b-inner):empty::before { content: "Empty. Select it, then add a block."; display: block; padding: 1.5rem .5rem; border: 1px dashed currentColor; text-align: center; opacity: .8; }
+.b-section.t-plain { padding-block: 1rem; }
+[data-id].b-section { outline-offset: -4px; }
+.b-section.selected { box-shadow: none; }

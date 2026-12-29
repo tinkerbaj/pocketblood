@@ -1,0 +1,9 @@
+{{! number, status, payment (finished HTML, only while the order is new), items (qty, name, price), shipping, total }}
+<h1>Thank you for your order</h1>
+<p>Your order number is <strong>{{number}}</strong>. Status: {{status}}.</p>
+{{#payment}}<h2>How to pay</h2>
+<p>{{{payment}}}</p>{{/payment}}
+<table><tbody>
+{{#items}}<tr><td>{{qty}} × {{name}}</td><td>{{price}}</td></tr>{{/items}}
+<tr><td>Delivery</td><td>{{shipping}}</td></tr>
+<tr><th scope="row">Total</th><td><strong>{{total}}</strong></td></tr></tbody></table>

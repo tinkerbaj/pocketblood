@@ -1,0 +1,29 @@
+{{! The frame of every page of the site: shop, blog and pages. title, plugin (shop, blog or page), head, nav and content.
+Any nav with data-shop-categories is filled with links to the categories }}
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+{{> head}}
+<link rel="stylesheet" href="/theme.css">
+<link rel="stylesheet" href="/style.css">
+<script src="/x/shop/shop.js" type="module"></script>
+<script src="/theme.js" type="module"></script>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<div class="bar">
+<a class="brand" href="/" data-shop-name>Home</a>
+{{> nav}}
+<a class="bag" href="/shop/cart">Cart <span data-count></span></a>
+</div>
+<nav class="shelf" aria-label="Categories" data-shop-categories></nav>
+</header>
+<main id="main" class="{{plugin}}">
+<p class="toast" role="status"></p>
+{{{content}}}
+</main>
+{{> footer-site}}
+</body>
+</html>

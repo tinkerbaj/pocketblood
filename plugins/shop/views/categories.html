@@ -1,0 +1,2 @@
+{{! Links to all products and to each category: name, url, image, text and current }}
+{{#has_categories}}<nav class="categories" aria-label="Categories"><a href="/shop"{{^category}} aria-current="page"{{/category}}>All products</a>{{#categories}} <a href="{{url}}"{{#current}} aria-current="page"{{/current}}>{{name}}</a>{{/categories}}</nav>{{/has_categories}}

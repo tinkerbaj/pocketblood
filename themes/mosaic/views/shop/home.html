@@ -1,0 +1,35 @@
+{{! The homepage. title (the shop's name), featured (the 4 newest products), products (the next 10), low (6 with the lowest
+prices), from (the lowest of those prices), posts (the 3 newest), has_posts and delivery (its price, or empty if free) }}
+<section class="hero">
+<div class="say">
+<h1>Good things for every room</h1>
+<p>{{#delivery}}Delivery is {{delivery}} per order.{{/delivery}}{{^delivery}}Free delivery on every order.{{/delivery}}</p>
+<a class="button" href="/shop">Shop all products</a>
+</div>
+<ul>
+{{#featured}}<li><a href="{{url}}">{{#image}}<img src="{{image}}" alt="">{{/image}}<span class="tag"><strong>{{name}}</strong> {{price}}</span></a></li>{{/featured}}
+</ul>
+</section>
+<section class="new">
+<h2>New in</h2>
+<ul class="grid five">
+{{#products}}{{> card}}{{/products}}
+</ul>
+<p><a class="button" href="/shop">See everything</a></p>
+</section>
+{{#from}}
+<section class="low">
+<h2>Small finds from {{from}}</h2>
+<ul>
+{{#low}}{{> card}}{{/low}}
+</ul>
+</section>
+{{/from}}
+{{#has_posts}}
+<section class="journal">
+<h2>From the blog</h2>
+<ul>
+{{#posts}}<li><a href="{{url}}"><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span><strong>{{title}}</strong></a></li>{{/posts}}
+</ul>
+</section>
+{{/has_posts}}

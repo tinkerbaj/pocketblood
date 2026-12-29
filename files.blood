@@ -1,0 +1,94 @@
+/// Themes, plugins and the admin UI are plain files, read when asked for. Nothing is compiled in.
+namespace pocketblood
+
+/// A relative path whose parts use only `[A-Za-z0-9._-]` and don't start with a dot, so it can't
+/// leave its folder or reach a hidden file.
+pub fn safe_path(path: str) -> bool {
+    if path.len() == 0 || path.len() > 200 { return false }
+    for part in path.split("/") {
+        if part.len() == 0 || part.starts_with(".") { return false }
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                || c == '.' || c == '_' || c == '-'
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+pub fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    (try std.sys.Fs.read(path)).ok()
+}
+
+/// Sorted names in `dir` that end with `suffix` and pass `safe_path`; none if it can't be read.
+pub fn names_in(dir: str, suffix: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name.ends_with(suffix) && safe_path(e.name) { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// Every file under `root`, at any depth, as sorted paths like `views/list.html`.
+pub fn files_in(root: str, inside: str = "") -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in names_in("$root/$inside", "") {
+        let st = std.sys.Fs.stat("$root/$inside$name") ?? continue
+        if st.kind is .Dir { let more = files_in(root, "$inside$name/"); out.append_move(move more) } else { out.push("$inside$name") }
+    }
+    out
+}
+
+pub fn content_type(path: str) -> str {
+    let kinds: Vec<(str, str)> = [
+        (".html", "text/html; charset=utf-8"), (".css", "text/css; charset=utf-8"),
+        (".js", "text/javascript; charset=utf-8"), (".json", "application/json"),
+        (".svg", "image/svg+xml"), (".png", "image/png"), (".jpg", "image/jpeg"),
+        (".webp", "image/webp"), (".ico", "image/x-icon"), (".woff2", "font/woff2"),
+        (".txt", "text/plain; charset=utf-8"),
+    ]
+    for k in kinds {
+        if path.ends_with(k.0) { return k.1.clone() }
+    }
+    "application/octet-stream"
+}
+
+/// The file ending for an image, judged by its first bytes and not by what the sender claims. SVG
+/// is left out because it can hold scripts.
+pub fn image_ending(bytes: [u8]) -> Option<str> {
+    let start = hex(bytes[..std.num.min<u64>(bytes.len(), 12)])
+    if start.starts_with("89504e470d0a1a0a") { return .Some("png") }
+    if start.starts_with("ffd8ff") { return .Some("jpg") }
+    if start.starts_with("52494646") && start.ends_with("57454250") { return .Some("webp") }
+    .None
+}
+
+/// `no-cache` makes browsers ask again each time, so an edited theme shows at once.
+pub fn serve_file(root: str, path: str, cache: str = "no-cache") -> http.Response needs { std.sys.Fs } {
+    let wanted = if path == "" { "index.html" } else { path.clone() }
+    if !safe_path(wanted) { return http.Response.status(404) }
+    let bytes = read_file("$root/$wanted") ?? return http.Response.status(404)
+    http.Response.bytes(200, bytes)
+        .with_content_type(content_type(wanted))
+        .with_header("Cache-Control", cache)
+        .with_header("X-Content-Type-Options", "nosniff")
+}
+
+pub fn active_theme(dir: str) -> str needs { sql.Db, std.sys.Fs } {
+    let name = (setting("theme") ?? .None) ?? "default"
+    // A theme folder removed by hand falls back instead of taking the site down.
+    if valid_name(name) && (std.sys.Fs.exists("$dir/themes/$name") ?? false) { name } else { "default" }
+}
+
+/// Changes whenever a file under `root` is added, removed or edited.
+pub fn fingerprint(root: str) -> str needs { std.sys.Fs } {
+    let out = root.clone()
+    for name in names_in(root, "") {
+        let path = "$root/$name"
+        let st = std.sys.Fs.stat(path) ?? continue
+        if st.kind is .Dir { out.push(fingerprint(path)) } else { out.push("|$name:${st.len}:${st.modified.ns}") }
+    }
+    hex(std.crypto.sha256(out))
+}

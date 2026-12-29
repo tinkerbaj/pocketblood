@@ -1,0 +1,29 @@
+/* A street poster: one loud color, black slabs and very large type. */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 500 1.125rem/1.5 var(--font); }
+main { padding: 0 clamp(1.25rem, 5vw, 4rem) 5rem; }
+a { color: inherit; text-decoration-thickness: 3px; text-underline-offset: .2em; }
+a:focus-visible { outline: 4px solid var(--text); outline-offset: 4px; }
+nav { display: flex; gap: 1.5rem; font-weight: 800; }
+nav a { padding: .75rem 0; }
+nav[aria-label=Site] { margin: 0 calc(-1 * clamp(1.25rem, 5vw, 4rem)); padding: 0 clamp(1.25rem, 5vw, 4rem); background: var(--text); color: var(--bg); }
+nav[aria-label=Site] a { text-decoration: none; }
+nav[aria-label=Site] a:hover { text-decoration: underline; }
+nav[aria-label=Site] a:focus-visible { outline-color: var(--bg); outline-offset: -4px; }
+h1 { max-width: 12ch; margin: 2.5rem 0 2rem; font-size: clamp(3rem, 13vw, 11rem); font-weight: 900; line-height: .9; letter-spacing: -.045em; overflow-wrap: break-word; }
+h2 { margin: 0; font-size: clamp(1.75rem, 5vw, 3.5rem); font-weight: 900; line-height: 1; letter-spacing: -.03em; overflow-wrap: break-word; }
+h2 a { text-decoration: none; }
+p { max-width: 38rem; }
+time { font-weight: 700; color: var(--muted); }
+.home p { font-size: 1.5rem; line-height: 1.35; }
+.button { display: inline-block; margin-top: 1rem; padding: 1rem 1.5rem; background: var(--text); color: var(--bg); font-weight: 800; text-decoration: none; }
+.button:hover { text-decoration: underline; }
+.blog > article:not(.post) { margin: 0 calc(-1 * clamp(1.25rem, 5vw, 4rem)); padding: 1.5rem clamp(1.25rem, 5vw, 4rem); border-top: 6px solid var(--text); }
+.blog > article:not(.post):hover, .blog > article:not(.post):focus-within { background: var(--text); color: var(--bg); }
+.blog > article:not(.post):hover time, .blog > article:not(.post):focus-within time { color: inherit; }
+.blog > article:not(.post) a:focus-visible { outline-color: currentColor; }
+.blog > article time { display: block; margin-top: .75rem; }
+.blog > article:not(.post) p { margin: .5rem 0 0; }
+.post h1 { max-width: 16ch; font-size: clamp(2.5rem, 9vw, 7rem); }
+.post p { margin: 1.25rem 0; font-size: 1.25rem; }
+.post h2 { margin-top: 2.5rem; font-size: 2rem; }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PocketBlood admin</title>
+<link rel="stylesheet" href="/_/theme.css" data-theme>
+<link rel="stylesheet" href="/_/admin.css">
+<script src="/_/live.js" defer></script>
+<script src="/_/admin.js" type="module"></script>
+
+<form id="login" hidden>
+  <h1>PocketBlood</h1>
+  <label>Email <input name="email" type="email" autocomplete="username" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Sign in</button>
+</form>
+
+<div id="app" hidden>
+  <header>
+    <strong>PocketBlood</strong>
+    <nav aria-label="Sections">
+      <a href="#collections">Collections</a>
+      <a href="#themes">Themes</a>
+      <a href="#plugins">Plugins</a>
+      <a href="#accounts">Accounts</a>
+      <a href="#settings">Settings</a>
+    </nav>
+    <button id="logout" class="quiet">Sign out</button>
+  </header>
+  <main id="view" tabindex="-1"></main>
+</div>
+<p id="notice" role="status"></p>
+</html>

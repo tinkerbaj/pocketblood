@@ -1,0 +1,13 @@
+/* Design tokens. The site and the admin UI both use them. */
+:root {
+  color-scheme: light;
+  --bg: #ffcf24;
+  --surface: #fff6d1;
+  --text: #14110a;
+  --muted: #54430a;
+  --line: #14110a;
+  --accent: #14110a;
+  --on-accent: #ffcf24;
+  --radius: 0;
+  --font: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif;
+}

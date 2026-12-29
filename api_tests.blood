@@ -1,0 +1,325 @@
+/// Drives the real API over an in-memory database, with themes and plugins in a temporary folder.
+namespace pocketblood
+
+priv fn call(req: http.TestReq) -> (u16, str) needs { http.Exchange } {
+    let res = http.call_exchange(req)
+    (res.status, res.body_text() ?? "")
+}
+
+priv fn as_who(move r: http.TestReq, token: str) -> http.TestReq { (move r).bearer(token) }
+
+priv fn posts(list: str, update: str) -> Collection {
+    Collection {
+        name: "posts",
+        fields: [Field { name: "title", kind: "text", required: true }, Field { name: "likes", kind: "number" }],
+        rules: Rules { list: list.clone(), view: list.clone(), create: "auth", update: update.clone(), delete: update.clone() },
+    }
+}
+
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[..path.rfind("/") ?? 0])?
+    std.sys.Fs.write_atomic(path, text)?
+}
+
+/// As if someone saved the file in an editor. The next tick notices.
+priv fn edit_file(path: str, text: str) needs { std.sys.Fs, http.Ticker } fails { std.sys.IoError } {
+    put_file(path, text)?
+    let _ = http.Ticker.on_tick(0)
+}
+
+/// Every message ends at once, and those to `refused@` fail.
+priv layer Courier.Pretend(): Courier {
+    let last: std.sync.Mutex<Option<str>> = std.sync.Mutex.new<Option<str>>(.None)
+    fn start(job: str) -> bool {
+        last.with { mut l => l = .Some(if job.contains("refused@") { "550 no" } else { "" }) }
+        true
+    }
+    fn ended() -> Option<str> { last.with { mut l => let was = l.clone(); l = .None; was } }
+}
+
+test "rules, records, plugins and themes work together" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.Random.Live, Kept.Memory } {
+    let tmp = std.r#test.TempDir.new()?
+    let dir = tmp.path().clone()
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    for d in ["plugins", "themes/default", "themes/night", "admin"] { std.sys.Fs.make_dir_all("$dir/$d")? }
+    put_file("$dir/themes/default/public/index.html", "day")?
+    put_file("$dir/themes/night/public/index.html", "night")?
+    provide { sql.sqlite.Memory, http.SseHub.None } {
+        let _ = sql.migrate(migrations())?
+        let _ = add_account("Root@Example.test", "root-password", "admin")?
+        let _ = add_account("ann@example.test", "anns-password", "user")?
+        let _ = add_account("bob@example.test", "bobs-password", "user")?
+        let root = login("root@example.test", "root-password")?
+        let ann = login("ann@example.test", "anns-password")?
+        let bob = login("bob@example.test", "bobs-password")?
+        let ann_in: Option<str> = try login("ann@example.test", "wrong-password")
+        assert ann_in is .None
+        let nobody_in: Option<str> = try login("nobody@example.test", "wrong-password")
+        assert nobody_in is .None
+
+        provide { Exchange.Pocket(dir), Courier.Pretend, Ticker.Themes(dir) } {
+            // Only admins manage collections.
+            assert call(http.TestReq.get("/api/collections")).0 == 401
+            assert call(as_who(http.TestReq.get("/api/collections"), ann)).0 == 403
+            assert call(as_who(http.TestReq.get("/api/collections"), "forged")).0 == 401
+            assert call(as_who(http.TestReq.post("/api/collections").json(posts("owner", "owner")), root)).0 == 201
+
+            // Records are checked, and belong to whoever made them.
+            let made = call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":\"Hi\",\"likes\":3}"), ann))
+            assert made.0 == 201
+            let id = (std.json.Value.parse(made.1) ?? .Null).get("id") ?? .Null
+            let at = "/api/collections/posts/records/${id.as_str() ?? ""}"
+            assert call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"likes\":3}"), ann)).0 == 400
+            assert call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":1}"), ann)).0 == 400
+            assert call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":\"x\",\"nope\":1}"), ann)).0 == 400
+            assert call(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":\"x\"}")).0 == 401
+            assert call(as_who(http.TestReq.get(at), ann)).0 == 200
+            assert call(as_who(http.TestReq.get(at), bob)).0 == 403
+            assert call(as_who(http.TestReq.patch(at).body_json("{\"likes\":4}"), bob)).0 == 403
+            assert call(as_who(http.TestReq.delete(at), bob)).0 == 403
+            let changed = call(as_who(http.TestReq.patch(at).body_json("{\"likes\":4}"), ann))
+            assert changed.0 == 200 && changed.1.contains("\"title\":\"Hi\"") && changed.1.contains("\"likes\":4")
+            assert call(as_who(http.TestReq.get("/api/collections/posts/records"), bob)).1.contains("\"total\":0")
+            assert call(as_who(http.TestReq.get("/api/collections/posts/records?likes=4&sort=-likes"), ann)).1.contains("\"total\":1")
+            assert call(as_who(http.TestReq.get("/api/collections/posts/records?sort=x%27--"), ann)).0 == 400
+
+            // A plugin added while the server runs takes effect on the next request.
+            assert call(http.TestReq.get("/x/ping")).0 == 404
+            let lua_src = """
+                route("GET", "/ping", function(req) return { json = { n = #db.list("posts") } } end)
+                on("before_create", function(e)
+                  if e.record.title == "spam" then error("no spam") end
+                  e.record.title = e.record.title .. "!"
+                end)
+                """
+            assert call(as_who(http.TestReq.put("/api/plugins/demo/plugin.lua").body_text(lua_src), ann)).0 == 403
+            assert call(as_who(http.TestReq.put("/api/plugins/demo/plugin.lua").body_text("route("), root)).0 == 400
+            assert call(as_who(http.TestReq.put("/api/plugins/demo/plugin.lua").body_text(lua_src), root)).0 == 204
+            assert call(http.TestReq.get("/x/ping")) == (200, "{\"n\":1}")
+            assert call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":\"spam\"}"), ann)).0 == 400
+            // An untouched integer that a Lua number can't hold comes through exactly.
+            let big = call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":\"Yo\",\"likes\":9007199254740993}"), ann))
+            assert big.1.contains("\"title\":\"Yo!\"") && big.1.contains("9007199254740993")
+
+            // A runaway plugin is stopped, and turning a plugin off works at once.
+            edit_file("$dir/plugins/demo/plugin.lua", "route('GET', '/ping', function() while true do end end)")?
+            assert call(http.TestReq.get("/x/ping")).0 == 500
+            assert call(as_who(http.TestReq.patch("/api/plugins/demo").body_json("{\"enabled\":false}"), root)).0 == 204
+            assert call(http.TestReq.get("/x/ping")).0 == 404
+
+            // Themes switch at once, and paths can't leave the theme folder.
+            assert call(http.TestReq.get("/")) == (200, "day")
+            assert call(as_who(http.TestReq.patch("/api/settings").body_json("{\"theme\":\"night\"}"), root)).0 == 200
+            assert call(http.TestReq.get("/")) == (200, "night")
+            let before = fingerprint("$dir/themes/night")
+            assert call(as_who(http.TestReq.put("/api/themes/night/public/index.html").body_text("later"), root)).0 == 204
+            assert call(http.TestReq.get("/")) == (200, "later")
+            assert fingerprint("$dir/themes/night") != before
+            assert call(http.TestReq.get("/../default/index.html")).0 != 200
+            assert call(http.TestReq.get("/%2e%2e/default/index.html")).0 != 200
+
+            // Plugins answer addresses the theme has no file for, and can replace the homepage.
+            assert call(http.TestReq.get("/about")).0 == 404
+            edit_file("$dir/plugins/pages/plugin.lua", """
+                route("GET", "/index.html", function() return "never" end)
+                route("GET", "/shop", function() return "shop" end)
+                site(function(req)
+                  if req.path == "/" and db.get("posts", "none") == nil then return "plugin home" end
+                  if req.path == "/about" or req.path == "/shop" then return "about" end
+                end)
+                """)?
+            assert call(http.TestReq.get("/about")) == (200, "about")
+            assert call(http.TestReq.get("/shop")) == (200, "shop")
+            assert call(http.TestReq.get("/index.html")) == (200, "later")
+            assert call(http.TestReq.get("/other")).0 == 404
+            assert call(http.TestReq.get("/x/about")).0 == 404
+            assert call(http.TestReq.get("/")) == (200, "plugin home")
+            // A plugin's folder: more Lua files, public files, and views that the theme can replace.
+            edit_file("$dir/plugins/kit/words.lua", "function shout(s) return s:upper() end")?
+            edit_file("$dir/plugins/kit/plugin.lua", """
+                route("GET", "/kit", function()
+                  return view("list", { title = shout("a<b"), raw = "<i>", none = {}, zero = 0, items = { { n = 1, title = "x" }, { n = 2 } }, deep = { a = { b = "c" } } })
+                end)
+                route("GET", "/kit/public.txt", function() return "never" end)
+                """)?
+            edit_file("$dir/plugins/kit/views/list.html", """
+                {{! a note }}{{title}}{{{raw}}}{{#items}}[{{> item}}]{{/items}}{{#none}}no{{/none}}{{^none}}empty{{/none}}{{#zero}}{{zero}}{{/zero}}{{deep.a.b}}{{nope}}
+                """)?
+            edit_file("$dir/plugins/kit/views/item.html", "{{n}}{{title}}\n")?
+            edit_file("$dir/plugins/kit/public/public.txt", "file")?
+            assert call(http.TestReq.get("/kit")).1.trim() == "A&lt;B<i>[1x][2A&lt;B]empty0c"
+            assert call(http.TestReq.get("/x/kit/public.txt")) == (200, "file")
+            assert call(http.TestReq.get("/x/kit/plugin.lua")).0 == 404
+            assert call(http.TestReq.get("/x/kit/views/list.html")).0 == 404
+            assert call(as_who(http.TestReq.put("/api/themes/night/views/kit/item.html").body_text("*{{n}}"), ann)).0 == 403
+            assert call(as_who(http.TestReq.put("/api/themes/night/views/kit/item.html").body_text("*{{n}}"), root)).0 == 204
+            assert call(http.TestReq.get("/kit")).1.contains("<i>[*1][*2]empty")
+            assert call(http.TestReq.get("/views/kit/item.html")).0 == 404
+            assert call(as_who(http.TestReq.get("/api/themes"), root)).1.contains("\"views/kit/item.html\"")
+            assert call(as_who(http.TestReq.get("/api/plugins"), root)).1.contains("\"files\":[\"plugin.lua\",\"public/public.txt\",\"views/item.html\",\"views/list.html\",\"words.lua\"]")
+            // A view right in `views/` is shared by all plugins, and one for a plugin wins over it.
+            assert call(as_who(http.TestReq.delete("/api/themes/night/views/kit/item.html"), root)).0 == 204
+            edit_file("$dir/themes/night/views/item.html", "+{{n}}")?
+            assert call(http.TestReq.get("/kit")).1.contains("<i>[+1][+2]empty")
+            edit_file("$dir/themes/night/views/kit/item.html", "*{{n}}")?
+            assert call(http.TestReq.get("/kit")).1.contains("<i>[*1][*2]empty")
+            assert call(as_who(http.TestReq.delete("/api/themes/night/views/item.html"), root)).0 == 204
+            // A theme's broken view falls back to the plugin's own.
+            for bad in ["{{#n}}", "{{n", "{{/n}}", "{{> item}}", "{{> gone}}"] {
+                edit_file("$dir/themes/night/views/kit/item.html", bad)?
+                assert call(http.TestReq.get("/kit")).1.contains("<i>[1x][2A&lt;B]empty")
+            }
+            assert call(as_who(http.TestReq.get("/api/plugin-log"), root)).1.contains("is never closed")
+            assert call(as_who(http.TestReq.delete("/api/themes/night/views/kit/item.html"), root)).0 == 204
+            edit_file("$dir/plugins/kit/views/item.html", "{{#n}}")?
+            assert call(http.TestReq.get("/kit")).0 == 500
+            assert call(as_who(http.TestReq.put("/api/plugins/kit/%2e%2e/demo/plugin.lua").body_text(""), root)).0 != 204
+            assert call(as_who(http.TestReq.delete("/api/plugins/kit"), ann)).0 == 403
+            assert call(as_who(http.TestReq.delete("/api/plugins/kit"), root)).0 == 204
+            assert call(http.TestReq.get("/kit")).0 == 404
+            assert call(as_who(http.TestReq.delete("/api/plugins/kit"), root)).0 == 404
+            // Addresses are readable, and never taken by another record or a route.
+            assert call(as_who(http.TestReq.post("/api/collections").body_json("{\"name\":\"words\",\"fields\":[{\"name\":\"title\",\"kind\":\"text\",\"required\":true},{\"name\":\"slug\",\"kind\":\"text\",\"required\":false}]}"), root)).0 < 300
+            edit_file("$dir/plugins/slugs/plugin.lua", """
+                route("GET", "/s/cart", function() return { redirect = "/s/new" } end)
+                route("GET", "/s", function()
+                  local mug = db.create("words", { title = "Red mug", slug = "red-mug" })
+                  local function a(text, id) return address("words", "/s/", text, id) .. " " end
+                  return a("Čaj & Крем: Don’t Ça  va!") .. a("Cart") .. a("Red mug") .. a("Red mug", mug.id) .. a("?!") .. tostring(address("posts", "/s/", "x"))
+                end)
+                """)?
+            assert call(http.TestReq.get("/s/cart")).0 == 302
+            assert call(http.TestReq.get("/s")) == (200, "caj-dont-ca-va cart-2 red-mug-2 red-mug item nil")
+            assert call(as_who(http.TestReq.delete("/api/plugins/slugs"), root)).0 == 204
+            // Filtering by a json field finds the records whose list holds the value.
+            assert call(as_who(http.TestReq.post("/api/collections").body_json("{\"name\":\"tagged\",\"fields\":[{\"name\":\"tags\",\"kind\":\"json\",\"required\":false}]}"), root)).0 < 300
+            for tags in ["[\"red\",\"big\"]", "[\"bigger\"]", "null", "[]"] {
+                assert call(as_who(http.TestReq.post("/api/collections/tagged/records").body_json("{\"tags\":$tags}"), root)).0 < 300
+            }
+            for tag in ["red", "big", "bigger"] {
+                assert call(as_who(http.TestReq.get("/api/collections/tagged/records?tags=$tag"), root)).1.contains("\"total\":1,")
+            }
+            for tag in ["gone", "%22"] {
+                assert call(as_who(http.TestReq.get("/api/collections/tagged/records?tags=$tag"), root)).1.contains("\"total\":0,")
+            }
+            // A page hook changes HTML pages from themes and plugins, and nothing else.
+            edit_file("$dir/plugins/wrap/plugin.lua", """
+                route("GET", "/data", function() return { json = { a = 1 } } end)
+                on("page", function(e) e.record.html = e.path .. "[" .. e.record.html .. "]" end)
+                """)?
+            assert call(http.TestReq.get("/about")) == (200, "/about[about]")
+            assert call(http.TestReq.get("/x/shop")) == (200, "/x/shop[shop]")
+            assert call(http.TestReq.get("/index.html")) == (200, "/index.html[later]")
+            assert call(http.TestReq.get("/data")) == (200, "{\"a\":1}")
+            assert call(http.TestReq.get("/other")).0 == 404
+            edit_file("$dir/plugins/wrap/plugin.lua", "on('page', function() error('no') end)")?
+            assert call(http.TestReq.get("/about")) == (200, "about")
+            assert call(as_who(http.TestReq.delete("/api/plugins/wrap"), root)).0 == 204
+            // A broken plugin doesn't take the homepage down.
+            edit_file("$dir/plugins/pages/plugin.lua", "site(function() error('no') end)")?
+            assert call(http.TestReq.get("/")) == (200, "later")
+            assert call(as_who(http.TestReq.delete("/api/plugins/pages"), root)).0 == 204
+
+            // Pages are kept until something changes, and a browser that has one isn't sent it again.
+            edit_file("$dir/plugins/pages/plugin.lua", """
+                route("GET", "/titles", function()
+                  local out = {}
+                  for _, r in ipairs(db.list("posts", { sort = "title" })) do out[#out + 1] = r.title end
+                  return table.concat(out, ",") .. ("."):rep(500)
+                end)
+                route("GET", "/count", function(req)
+                  db.create("posts", { title = "zz" })
+                  return tostring(#db.list("posts", { where = { title = "zz" } }))
+                end)
+                route("GET", "/who", function(req) return req.auth and req.auth.email or "nobody" end)
+                """)?
+            let first = http.call_exchange(http.TestReq.get("/titles"))
+            let tag = "${first.header("ETag") ?? "none"}"
+            assert first.status == 200 && first.header("Content-Encoding") is .None
+            put_file("$dir/plugins/pages/later.lua", "error('not read before the next tick')")?
+            assert call(http.TestReq.get("/titles")) == (200, first.body_text() ?? "")
+            std.sys.Fs.remove("$dir/plugins/pages/later.lua")?
+            assert call(http.TestReq.get("/titles").header("If-None-Match", tag)) == (304, "")
+            let small = http.call_exchange(http.TestReq.get("/titles").header("Accept-Encoding", "gzip, br"))
+            assert small.header("Content-Encoding") == .Some("gzip") && small.header("ETag") == .Some(tag)
+            assert call(as_who(http.TestReq.post("/api/collections/posts/records").body_json("{\"title\":\"AAA\"}"), root)).0 == 201
+            let after = http.call_exchange(http.TestReq.get("/titles").header("If-None-Match", tag))
+            assert after.status == 200 && (after.body_text() ?? "").starts_with("AAA")
+            // A page that writes is made each time, and makes the others fresh. One made for an account isn't kept.
+            assert call(http.TestReq.get("/x/count")) == (200, "1")
+            assert call(http.TestReq.get("/x/count")) == (200, "2")
+            assert call(http.TestReq.get("/titles")).1.contains("zz,zz")
+            assert call(as_who(http.TestReq.get("/x/who"), root)) == (200, "root@example.test")
+            assert call(http.TestReq.get("/x/who")) == (200, "nobody")
+            assert call(as_who(http.TestReq.delete("/api/plugins/pages"), root)).0 == 204
+
+            // Sign-up is closed until an admin opens it, and never makes an admin.
+            let ask = "{\"email\":\"eve@example.test\",\"password\":\"eves-password\",\"role\":\"admin\"}"
+            assert call(http.TestReq.post("/api/auth/register").body_json(ask)).0 == 403
+            assert call(as_who(http.TestReq.patch("/api/settings").body_json("{\"allow_signup\":true}"), root)).0 == 200
+            assert call(http.TestReq.post("/api/auth/register").body_json(ask)).1.contains("\"role\":\"user\"")
+
+            // Only admins upload, only real images are kept, and uploads can be read back.
+            let png: [u8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1]
+            assert call(http.TestReq.post("/api/files").body_bytes(png)).0 == 401
+            assert call(as_who(http.TestReq.post("/api/files").body_bytes(png), bob)).0 == 403
+            assert call(as_who(http.TestReq.post("/api/files").body_text("<svg onload='x'/>"), root)).0 == 400
+            assert call(as_who(http.TestReq.post("/api/files"), root)).0 == 400
+            let sent = call(as_who(http.TestReq.post("/api/files").body_bytes(png), root))
+            assert sent.0 == 201
+            let link = (std.json.Value.parse(sent.1) ?? .Null).get("url") ?? .Null
+            let back = http.call_exchange(http.TestReq.get(link.as_str() ?? ""))
+            assert back.status == 200 && back.header("Content-Type") == .Some("image/png")
+            assert call(http.TestReq.get("/files/%2e%2e")).0 != 200
+
+            // A password reset ends old sessions, and only the new password works.
+            set_password("Bob@example.test", "bobs-new-password")?
+            assert call(as_who(http.TestReq.get("/api/auth/me"), bob)).0 == 401
+            let old_in: Option<str> = try login("bob@example.test", "bobs-password")
+            assert old_in is .None
+            let _ = login("bob@example.test", "bobs-new-password")?
+
+            // Signing out ends the token.
+            assert call(as_who(http.TestReq.post("/api/auth/logout"), ann)).0 == 204
+            assert call(as_who(http.TestReq.get("/api/auth/me"), ann)).0 == 401
+
+            // The site's settings are checked, admin only, and shown on pages. The mail password never comes back.
+            assert call(http.TestReq.patch("/api/settings").body_json("{\"site_name\":\"x\"}")).0 == 401
+            assert call(as_who(http.TestReq.post("/api/mail").body_json("{\"to\":\"a@example.test\"}"), root)).0 == 400
+            for bad in ["{\"site_name\":\"a\\nb\"}", "{\"site_url\":\"javascript:1\"}", "{\"site_email\":\"x\"}", "{\"logo\":\"/files/../x\"}", "{\"logo\":\"/files/a\\\"b\"}",
+                "{\"smtp_port\":0}", "{\"smtp_security\":\"x\"}", "{\"smtp_host\":\"a b\"}", "{\"smtp_host\":\"mail.test\"}"] {
+                assert call(as_who(http.TestReq.patch("/api/settings").body_json(bad), root)).0 == 400
+            }
+            let saved = call(as_who(http.TestReq.patch("/api/settings").body_json("{\"site_name\":\"A & B\",\"logo\":\"/files/l.webp\",\"site_email\":\"own@example.test\",\"smtp_host\":\"mail.test\",\"smtp_from\":\"shop@example.test\",\"smtp_password\":\"hush-hush\"}"), root))
+            assert saved.0 == 200 && !saved.1.contains("hush") && saved.1.contains("\"smtp_password_set\":true")
+            edit_file("$dir/themes/default/public/index.html", "<title>Hi</title><a class=\"brand\" data-shop-name>Home</a><p data-shop-name>x</p><i>data-shop-name</i>")?
+            edit_file("$dir/themes/night/public/index.html", "<title>Hi</title><a class=\"brand\" data-shop-name>Home</a><p data-shop-name>x</p><i>data-shop-name</i>")?
+            let page = call(http.TestReq.get("/")).1
+            assert page.contains("<title>Hi – A &amp; B</title>") && page.contains("data-shop-name><img class=\"logo\" src=\"/files/l.webp\" alt=\"A &amp; B\"></a><p data-shop-name>A &amp; B</p><i>data-shop-name</i>")
+
+            // Email waits, is sent by the tick, and a failure is tried again unless it was a test.
+            assert call(as_who(http.TestReq.post("/api/mail").body_json("{\"to\":\"a@example.test\"}"), root)).1.contains("\"status\":\"waiting\"")
+            let _ = http.Ticker.on_tick(0)
+            assert call(as_who(http.TestReq.get("/api/mail"), root)).1.contains("\"status\":\"sending\"")
+            let _ = http.Ticker.on_tick(0)
+            assert recent_mail()?[0].status == "sent"
+            assert call(as_who(http.TestReq.get("/api/mail"), ann)).0 == 401
+            assert queue_mail("refused@example.test", "s", "t", true)? && queue_mail("refused@example.test", "s", "t", false)?
+            for _ in 0..4 { let _ = http.Ticker.on_tick(0) }
+            assert recent_mail()?[1].status == "failed" && recent_mail()?[0].status == "waiting" && recent_mail()?[0].error == "550 no"
+            // A stranger's address gets only a few an hour, whatever its case. The site's own gets all.
+            for _ in 0..3 { assert queue_mail("Refused@example.test", "s", "t", false)? }
+            assert !queue_mail("refused@example.test", "s", "t", false)? && !queue_mail("a@b\r\nBcc: c@d", "s", "t", false)?
+            for _ in 0..7 { assert queue_mail("own@example.test", "s", "t", false)? }
+            // Another server doesn't get the password of the last one.
+            assert call(as_who(http.TestReq.patch("/api/settings").body_json("{\"smtp_host\":\"other.test\"}"), root)).1.contains("\"smtp_password_set\":false")
+        }
+    }
+}
+}
+
+test "file paths stay inside their folder" {
+    assert safe_path("style.css") && safe_path("img/logo-1.png")
+    for bad in ["", "/etc/passwd", "../x", "a/../b", "a//b", ".env", "a/.git", "a\\b", "a%2eb"] { assert !safe_path(bad) }
+}

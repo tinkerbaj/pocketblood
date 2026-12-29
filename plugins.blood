@@ -1,0 +1,616 @@
+/// Lua plugins, sandboxed, and picked up without a restart. `plugins/NAME/` holds `plugin.lua`, more
+/// `.lua` files if wanted, `public/` (served at `/x/NAME/`) and `views/` (templates a theme can replace).
+///
+/// Every event gets its own copy of the plugin as it was right after it started, so events share no state.
+namespace pocketblood
+
+const LIMITS: lua.Limits = lua.Limits { max_steps: 2_000_000, max_mem_bytes: 16_777_216 }
+const LOG_LINES: i64 = 200
+
+/// Defines what plugins see: `on`, `route`, `site`, `db`, `json`, `view`, `escape`, `address`, `mail`, `website` and `print`.
+///
+/// Views are a small Mustache: `{{x}}` escaped, `{{{x}}}` as is, `{{#x}}..{{/x}}` for each or if,
+/// `{{^x}}..{{/x}}` if not, `{{> part}}` another view, `{{! note}}`. They can only show what they're
+/// given, so a theme gets no access to the database.
+const PRELUDE: str = r##"
+local hooks, routes, op, files = {}, {}, __db, __view
+local ESCAPES = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;" }
+function escape(s) return (tostring(s == nil and "" or s):gsub("[&<>\"']", ESCAPES)) end
+
+local function parse(text)
+  local node, open, at = {}, {}, 1
+  while true do
+    local from = text:find("{{", at, true)
+    node[#node + 1] = text:sub(at, (from or 0) - 1)
+    if not from then break end
+    local raw = text:sub(from, from + 2) == "{{{"
+    local close = raw and "}}}" or "}}"
+    local to = text:find(close, from, true) or error("{{ is never closed", 0)
+    local kind, name = text:sub(from + #close, to - 1):match("^%s*([#^/!>]?)%s*(.-)%s*$")
+    at = to + #close
+    if kind == "#" or kind == "^" then
+      local inner = { kind = kind, name = name }
+      node[#node + 1] = inner
+      open[#open + 1] = node
+      node = inner
+    elseif kind == "/" then
+      if node.name ~= name then error("{{/" .. name .. "}} closes nothing", 0) end
+      node = table.remove(open)
+    elseif kind ~= "!" then node[#node + 1] = { kind = raw and "raw" or kind, name = name } end
+  end
+  if #open > 0 then error("{{" .. node.kind .. node.name .. "}} is never closed", 0) end
+  return node
+end
+
+local function look(stack, name)
+  if name == "." then return stack[#stack] end
+  local first, rest = name:match("^([^.]+)%.?(.*)$")
+  for i = #stack, 1, -1 do
+    local v = type(stack[i]) == "table" and stack[i][first]
+    if v ~= nil and type(stack[i]) == "table" then
+      for key in rest:gmatch("[^.]+") do v = type(v) == "table" and v[key] or nil end
+      return v
+    end
+  end
+end
+
+local function draw(node, stack, out, part)
+  for _, n in ipairs(node) do
+    if type(n) == "string" then out[#out + 1] = n
+    elseif n.kind == ">" then part(n.name, stack, out)
+    else
+      local v = look(stack, n.name)
+      if n.kind == "" then out[#out + 1] = escape(v)
+      elseif n.kind == "raw" then out[#out + 1] = tostring(v == nil and "" or v)
+      else
+        local yes = v and v ~= "" and (type(v) ~= "table" or next(v) ~= nil)
+        if n.kind == "^" then if not yes then draw(n, stack, out, part) end
+        elseif yes then
+          for _, item in ipairs(type(v) == "table" and #v > 0 and v or { v }) do
+            stack[#stack + 1] = item
+            draw(n, stack, out, part)
+            stack[#stack] = nil
+          end
+        end
+      end
+    end
+  end
+end
+
+-- `views/NAME.html` filled in with `data`. The theme's `views/PLUGIN/NAME.html` comes first, then its
+-- `views/NAME.html`, which all plugins share. If that one fails, the log says why and the plugin's own is shown.
+function view(name, data)
+  local function run(themed)
+    local ready, deep, out = {}, 0, {}
+    local function part(which, stack)
+      if not ready[which] then
+        local theirs, own = files(which)
+        local text = themed and theirs or own or error("there is no view '" .. which .. "'", 0)
+        ready[which] = parse((text:gsub("%s+$", "")))
+      end
+      deep = deep + 1
+      if deep > 20 then error("the views include each other without end", 0) end
+      draw(ready[which], stack, out, part)
+      deep = deep - 1
+    end
+    part(name, { data or {} })
+    return table.concat(out)
+  end
+  local ok, html = pcall(run, true)
+  if ok then return html end
+  local own = run(false)
+  print("the theme's version of the view '" .. name .. "' failed, so the plugin's own is shown: " .. tostring(html))
+  return own
+end
+json = { encode = __json_encode, decode = __json_decode }
+mail, website = __mail, __site
+function on(event, fn) hooks[#hooks + 1] = { event, fn } end
+function route(method, path, fn) routes[#routes + 1] = { method, path, fn } end
+function site(fn) routes[#routes + 1] = { "SITE", nil, fn } end
+db = {
+  list = function(c, opts) return op("list", c, opts or {}) end,
+  get = function(c, id, fields) return op("get", c, id, fields) end,
+  create = function(c, data, owner) return op("create", c, data, owner or "") end,
+  update = function(c, id, data) return op("update", c, id, data) end,
+  delete = function(c, id) return op("delete", c, id) end,
+}
+local LETTERS = {}
+for to, from in pairs({ a = "àáâãäåāăąÀÁÂÃÄÅĀĂĄ", ae = "æÆ", c = "çćčÇĆČ", d = "ďđðĎĐÐ", e = "èéêëēėęěÈÉÊËĒĖĘĚ", g = "ğĞ",
+  i = "ìíîïīįıÌÍÎÏĪĮİ", l = "łľĺŁĽĹ", n = "ñńňÑŃŇ", o = "òóôõöøōőÒÓÔÕÖØŌŐ", oe = "œŒ", r = "řŕŘŔ", s = "śšşșŚŠŞȘ", ss = "ß",
+  t = "ťţțŤŢȚ", th = "þÞ", u = "ùúûüūůűųÙÚÛÜŪŮŰŲ", y = "ýÿÝŸ", z = "źżžŹŻŽ", [""] = "’‘" }) do
+  for letter in from:gmatch("[\194-\244][\128-\191]+") do LETTERS[letter] = to end
+end
+-- The `slug` for a record: `text` in small letters, digits and hyphens, with a number added if another
+-- record in the collection, or a route under `base`, has that address. Nil if there is no `slug` field.
+function address(collection, base, text, id)
+  local slug = tostring(text or ""):gsub("[\194-\244][\128-\191]+", LETTERS):gsub("'", ""):lower()
+    :gsub("[^%l%d]+", "-"):sub(1, 81):gsub("^%-", ""):sub(1, 80):gsub("%-$", "")
+  if slug == "" then slug = "item" end
+  local try, n, taken = slug, 1, nil
+  repeat
+    local ok, same = pcall(db.list, collection, { where = { slug = try }, per_page = 1 })
+    if not ok then return nil end
+    taken = same and same[1] and same[1].id ~= id
+    for _, r in ipairs(routes) do taken = taken or r[2] == base .. try end
+    if taken then
+      n = n + 1
+      try = slug .. "-" .. n
+    end
+  until not taken
+  return try
+end
+-- What this plugin answers to, so it isn't asked about the rest.
+function __hears()
+  local out = {}
+  for _, h in ipairs(hooks) do out[#out + 1] = h[1] end
+  for _, r in ipairs(routes) do out[#out + 1] = r[1] .. (r[2] and " " .. r[2] or "") end
+  return out
+end
+function __fire(e)
+  for _, h in ipairs(hooks) do if h[1] == e.event then h[2](e) end end
+  return e.record
+end
+function __route(req)
+  for _, r in ipairs(routes) do
+    local a
+    local mine = r[1] == req.method and (r[2] == req.path or r[2] == nil)
+    if mine then a = r[3](req) end
+    -- A site function answers nil for an address it doesn't have, and the next one is asked.
+    if mine and (a ~= nil or r[2]) then
+      if type(a) ~= "table" then a = { body = a } end
+      if a.redirect then return { location = a.redirect, body = "" } end
+      if a.json ~= nil then
+        return { status = a.status or 200, type = "application/json", body = json.encode(a.json) }
+      end
+      return { status = a.status or 200, type = a.type or "text/html; charset=utf-8", body = tostring(a.body or "") }
+    end
+  end
+end
+"##
+
+// ---- JSON <-> Lua ----
+
+pub fn to_lua(v: std.json.Value) -> lua.Value {
+    match v {
+        .Null => .Nil
+        .Bool { value } => .Bool(value)
+        .Number { .. } => .Num(v.as_f64() ?? 0.0)
+        .Str { value } => lua.Value.from_str(value)
+        .List { items } => {
+            let out: Vec<lua.Entry> = []
+            for i in 0..items.len() {
+                out.push(lua.Entry { key: .Num((i + 1).to_f64()), value: to_lua(items[i]) })
+            }
+            .Table(out)
+        }
+        .Object { keys, values } => {
+            let out: Vec<lua.Entry> = []
+            for i in 0..keys.len() {
+                if !values[i].is_null() { out.push(lua.Entry { key: lua.Value.from_str(keys[i]), value: to_lua(values[i]) }) }
+            }
+            .Table(out)
+        }
+    }
+}
+
+/// Lua has one table type: keys 1..n make a list, and anything else (an empty table too) an object.
+pub fn from_lua(v: lua.Value) -> std.json.Value {
+    match v {
+        .Nil | .Function => .Null
+        .Bool(b) => .Bool(b)
+        .Num(n) => if v.as_i64() is .Some(i) { std.json.Value.from_i64(i) } else { std.json.Value.from_f64(n) }
+        .Str(bytes) => .Str(std.text.from_utf8_lossy(bytes))
+        .Table(entries) => {
+            let is_list = entries.len() > 0
+            for i in 0..entries.len() {
+                if entries[i].key.as_i64() != .Some((i + 1).to_i64()) { is_list = false }
+            }
+            if is_list {
+                let items: Vec<std.json.Value> = []
+                for e in entries { items.push(from_lua(e.value)) }
+                json_list(items)
+            } else {
+                let out = std.json.object()
+                for e in entries {
+                    let key = if e.key.to_str() is .Some(k) { k.clone() } else { from_lua(e.key).encode() }
+                    out.push(key, from_lua(e.value))
+                }
+                out.finish()
+            }
+        }
+    }
+}
+
+pub fn json_list(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for i in items { out.push(i.clone()) }
+    .List { items: out }
+}
+
+/// Applies only what the plugin changed, so values Lua can't hold exactly (large integers, nulls,
+/// empty lists) survive a hook that didn't touch them.
+priv fn merge_changes(input: std.json.Value, sent: lua.Value, got: lua.Value) -> std.json.Value {
+    let out = std.json.object()
+    if input is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let before = sent.get_view(keys[i])
+            let after = got.get_view(keys[i])
+            if before is .Some(b) {
+                if after is .Some(a) {
+                    out.push(keys[i], if a == b { values[i].clone() } else { from_lua(a) })
+                } else {
+                    out.push(keys[i], .Null)
+                }
+            } else if after is .Some(a) {
+                out.push(keys[i], from_lua(a))
+            } else {
+                out.push(keys[i], values[i].clone())
+            }
+        }
+    }
+    if got is .Table(entries) {
+        for e in entries {
+            if e.key.to_str() is .Some(k) {
+                if input.get_view(k) is .None { out.push(k, from_lua(e.value)) }
+            }
+        }
+    }
+    out.finish()
+}
+
+// ---- log ----
+
+@derive(sql.Row, std.Json)
+pub struct LogLine { pub at: str, pub plugin: str, pub line: str }
+
+pub fn plugin_log() -> Vec<LogLine> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT at, plugin, line FROM plugin_log ORDER BY id DESC".query_as<LogLine>()?
+}
+
+pub fn log_line(plugin: str, line: str) needs { sql.Db, Kept, std.sys.Clock } {
+    Kept.noted()
+    let short = line[..line.floor_char_boundary(std.num.min<u64>(line.len(), 2000))].clone()
+    try {
+        let _ = sql"INSERT INTO plugin_log(at, plugin, line) VALUES(${now_text()}, $plugin, $short)".exec()?
+        let _ = sql"DELETE FROM plugin_log WHERE id <= (SELECT max(id) FROM plugin_log) - $LOG_LINES".exec()?
+    } catch {
+        e => dbg_drop(e)
+    }
+}
+
+/// A log line that can't be stored must not fail the request it describes.
+priv fn dbg_drop(_e: sql.Error) {}
+
+// ---- host functions ----
+
+priv layer Host.Plugin(dir: str, plugin: str): lua.Host needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        match name {
+            "__json_encode" => [lua.Value.from_str(from_lua(arg(args, 0)).encode())]
+            "__json_decode" => {
+                let text = arg(args, 0).to_str() ?? ""
+                let v = std.json.decode_value_bytes(text, 32) ?? fail lua.Error.host("invalid JSON")
+                [to_lua(v)]
+            }
+            "__db" => {
+                let v = try { plugin_db(args)? } catch {
+                    Fault.Bad(m) => fail lua.Error.host(m)
+                    Fault.Missing => .Null
+                    Fault.Unauthorized | Fault.Forbidden | Fault.Conflict(_) | Fault.Internal(_) => fail lua.Error.host("the database call failed")
+                    e => fail lua.Error.host("database error: $e")
+                }
+                [to_lua(v)]
+            }
+            "__mail" => {
+                // A plugin's own work goes on when the email can't be left.
+                let ok = queue_mail(arg(args, 0).to_str() ?? "", arg(args, 1).to_str() ?? "", arg(args, 2).to_str() ?? "", false) ?? false
+                Kept.changed()
+                [to_lua(.Bool(ok))]
+            }
+            "__site" => {
+                let out = std.json.object()
+                for key in ["name", "description", "url", "email"] { out.push(key, .Str((setting("site_$key") ?? .None) ?? "")) }
+                [to_lua(out.finish())]
+            }
+            "__view" => {
+                let file = "${arg(args, 0).to_str() ?? ""}.html"
+                if !safe_path(file) { fail lua.Error.host("a view can't be named '$file'") }
+                let themed = "$dir/themes/${active_theme(dir)}/views"
+                let theirs = text_of("$themed/$plugin/$file")
+                if theirs is .Nil { theirs = text_of("$themed/$file") }
+                [theirs, text_of("$dir/plugins/$plugin/views/$file")]
+            }
+            _ => fail lua.Error.host("unknown function '$name'")
+        }
+    }
+    fn print(line: str) { log_line(plugin, line) }
+}
+
+priv fn text_of(path: str) -> lua.Value needs { std.sys.Fs } {
+    let bytes = read_file(path) ?? return .Nil
+    lua.Value.from_str(std.text.from_utf8_lossy(bytes))
+}
+
+priv fn arg(args: [lua.Value], i: u64) -> lua.Value {
+    if i < args.len() { args[i].clone() } else { .Nil }
+}
+
+/// `db.*` for plugins. It skips access rules, since only an admin can install a plugin, and doesn't
+/// run hooks, so a hook that writes can't trigger itself.
+priv fn plugin_db(args: [lua.Value]) -> std.json.Value
+    needs { sql.Db, http.SseHub, Kept, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let op = arg(args, 0).to_str() ?? ""
+    let c = collection(arg(args, 1).to_str() ?? "")?
+    if op != "list" && op != "get" { Kept.changed() }
+    match op {
+        "list" => {
+            let opts = arg(args, 2)
+            let q = Listing { per_page: 200, count: false }
+            if opts.get_view("sort") is .Some(s) { q.sort = s.to_str() ?? "-created" }
+            if opts.get_view("page") is .Some(p) { q.page = (p.as_num() ?? 1.0).to_u64() }
+            if opts.get_view("per_page") is .Some(p) { q.per_page = (p.as_num() ?? 30.0).to_u64() }
+            if opts.get_view("where") is .Some(w) {
+                if w is .Table(entries) {
+                    for e in entries {
+                        let v = from_lua(e.value)
+                        q.filters.push((e.key.to_str() ?? "", v.as_str() ?? v.encode()))
+                    }
+                }
+            }
+            let (rows, _) = list_records(c, q)?
+            let items: Vec<std.json.Value> = []
+            for r in rows { items.push(r.to_json(c)) }
+            json_list(items)
+        }
+        "get" => {
+            let r = get_record(c, arg(args, 2).to_str() ?? "")?.to_json(c)
+            // Only the fields asked for, so a large record costs a plugin no memory.
+            if arg(args, 3) is .Table(wanted) {
+                let some = std.json.object()
+                for w in wanted {
+                    let key = w.value.to_str() ?? ""
+                    if r.get_view(key) is .Some(v) { some.push(key, v.clone()) }
+                }
+                return some.finish()
+            }
+            r
+        }
+        "create" => {
+            let r = add_record(c, arg(args, 3).to_str() ?? "", from_lua(arg(args, 2)))?
+            announce(c, r, "create")
+            r.to_json(c)
+        }
+        "update" => {
+            let old = get_record(c, arg(args, 2).to_str() ?? "")?
+            let r = change_record(c, old, from_lua(arg(args, 3)))?
+            announce(c, r, "update")
+            r.to_json(c)
+        }
+        "delete" => {
+            let r = get_record(c, arg(args, 2).to_str() ?? "")?
+            remove_record(r.id)?
+            announce(c, r, "delete")
+            .Bool(true)
+        }
+        _ => fail Fault.Bad("unknown db call")
+    }
+}
+
+// ---- running plugins ----
+
+@derive(std.Json)
+pub struct Plugin { pub name: str, pub enabled: bool, pub error: str, pub files: Vec<str> }
+
+priv fn off_key(name: str) -> str { "plugin_off:$name" }
+
+pub fn set_plugin_enabled(name: str, on: bool) needs { sql.Db } fails { sql.Error } {
+    set_setting(off_key(name), if on { "no" } else { "yes" })?
+}
+
+pub fn plugins(dir: str) -> Vec<Plugin> needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    let out: Vec<Plugin> = []
+    for name in installed(dir) {
+        let root = "$dir/plugins/$name"
+        let error = ""
+        for file in lua_files(root) {
+            let problem = compile_error(read_file("$root/$file") ?? [])
+            if problem != "" && error == "" { error = "$file: $problem" }
+        }
+        out.push(Plugin { enabled: is_enabled(name)?, error, files: files_in(root), name: name.clone() })
+    }
+    out
+}
+
+/// A folder counts as a plugin once it has a `plugin.lua`.
+priv fn installed(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for name in names_in("$dir/plugins", "") {
+        if valid_name(name) && (std.sys.Fs.exists("$dir/plugins/$name/plugin.lua") ?? false) { out.push(name.clone()) }
+    }
+    out
+}
+
+/// In the order they run: `plugin.lua` is last, so it can use what the others define.
+priv fn lua_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for file in names_in(root, ".lua") {
+        if file != "plugin.lua" { out.push(file.clone()) }
+    }
+    out.push("plugin.lua")
+    out
+}
+
+priv fn is_enabled(name: str) -> bool needs { sql.Db } fails { sql.Error } { setting(off_key(name))? != .Some("yes") }
+
+/// A file from the `public/` folder of the plugin that `path` starts with.
+pub fn public_file(dir: str, path: str) -> Option<http.Response> needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    let cut = path.find("/") ?? return .None
+    let name = path[..cut]
+    if !valid_name(name) || !is_enabled(name)? { return .None }
+    let found = serve_file("$dir/plugins/$name/public", path[cut + 1..])
+    if found.status == 404 { .None } else { .Some(found) }
+}
+
+/// Why `src` doesn't compile, or `""`.
+pub fn compile_error(src: [u8]) -> str {
+    try { let _ = lua.compile(src, LIMITS)?; "" } catch { lua.Error { message, .. } => message }
+}
+
+/// Runs global `func` of every enabled plugin with what `event` makes. Stops at the first failure
+/// or, for routes, at the first answer.
+priv fn call_plugin(dir: str, name: str, func: str, event: lua.Value) -> lua.Value
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { lua.Error }
+{
+    provide { Host.Plugin(dir, name) } {
+        let vm = started(dir, name)?
+        vm.call_with_host(func, [event.clone()])?
+    }
+}
+
+/// A copy of the plugin with its files run and nothing asked of it yet.
+priv fn started(dir: str, name: str) -> lua.Vm needs { lua.Host, Kept, std.sys.Fs, std.sys.Random } fails { lua.Error } {
+    if Kept.plugin(name) is .Some(vm) { return vm }
+    let key = std.crypto.SipKey.random() ?? fail lua.Error.host("no randomness available")
+    let vm = lua.Vm.with_hash_key(key, LIMITS)?
+    for f in ["__db", "__mail", "__site", "__view", "__json_encode", "__json_decode"] { vm.register_fn(f)? }
+    let _ = vm.eval_with_host(PRELUDE)?
+    for file in lua_files("$dir/plugins/$name") {
+        let src = read_file("$dir/plugins/$name/$file") ?? fail lua.Error.host("$file can't be read")
+        let _ = vm.eval_with_host(src)?
+    }
+    let hears: Vec<str> = []
+    if vm.call_with_host("__hears", [])? is .Table(all) {
+        for e in all { hears.push(e.value.to_str() ?? "") }
+    }
+    Kept.keep_plugin(name, Started { vm: vm.clone(), hears })
+    vm
+}
+
+/// The enabled plugins that answer to one of `events`. One that can't start is included, so that
+/// using it reports why.
+priv fn plugins_for(dir: str, events: [str]) -> Vec<str>
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error }
+{
+    let out: Vec<str> = []
+    for name in enabled_plugins(dir)? {
+        let ready: Option<lua.Vm> = provide { Host.Plugin(dir, name) } { (try started(dir, name)).ok() }
+        let wanted = ready is .None
+        for e in events { if Kept.hears(name, e) == .Some(true) { wanted = true } }
+        if wanted { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn enabled_plugins(dir: str) -> Vec<str> needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    let out: Vec<str> = []
+    for name in installed(dir) {
+        if is_enabled(name)? { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn event_value(event: str, c: Collection, record: lua.Value, old: std.json.Value, who: Option<Account>) -> lua.Value {
+    .Table([
+        lua.Entry { key: lua.Value.from_str("event"), value: lua.Value.from_str(event) },
+        lua.Entry { key: lua.Value.from_str("collection"), value: lua.Value.from_str(c.name) },
+        lua.Entry { key: lua.Value.from_str("record"), value: record.clone() },
+        lua.Entry { key: lua.Value.from_str("old"), value: to_lua(old) },
+        lua.Entry { key: lua.Value.from_str("auth"), value: auth_value(who) },
+    ])
+}
+
+priv fn auth_value(who: Option<Account>) -> lua.Value {
+    if who is .Some(a) { to_lua(std.json.Value.parse(std.json.encode(a)) ?? .Null) } else { .Nil }
+}
+
+/// Runs `before_*` hooks. They can change the record or refuse it with `error("why")`. A broken
+/// plugin refuses too: it may be there to enforce a rule.
+pub fn run_before(dir: str, event: str, c: Collection, input: std.json.Value, old: std.json.Value, who: Option<Account>) -> std.json.Value
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Fault, sql.Error }
+{
+    let now = input.clone()
+    for name in plugins_for(dir, [event.clone()])? {
+        let sent = to_lua(now)
+        let got = try { call_plugin(dir, name, "__fire", event_value(event, c, sent, old, who))? } catch {
+            lua.Error { message, .. } => {
+                log_line(name, "$event refused: $message")
+                fail Fault.Bad("$name: $message")
+            }
+        }
+        now = merge_changes(now, sent, got)
+    }
+    now
+}
+
+/// Runs `after_*` hooks. The write is done, so a failure is only logged.
+pub fn run_after(dir: str, event: str, c: Collection, record: std.json.Value, who: Option<Account>)
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error }
+{
+    for name in plugins_for(dir, [event.clone()])? {
+        try { let _ = call_plugin(dir, name, "__fire", event_value(event, c, to_lua(record), .Null, who))? } catch {
+            lua.Error { message, .. } => log_line(name, "$event failed: $message")
+        }
+    }
+}
+
+/// Lets `on("page", ...)` hooks change a finished page of the public site through `e.record.html`. A
+/// plugin that fails is skipped, so it can't take pages down.
+pub fn run_page(dir: str, path: str, html: str) -> str
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error }
+{
+    let now = html.clone()
+    for name in plugins_for(dir, ["page"])? {
+        let event: lua.Value = .Table([
+            lua.Entry { key: lua.Value.from_str("event"), value: lua.Value.from_str("page") },
+            lua.Entry { key: lua.Value.from_str("path"), value: lua.Value.from_str(path) },
+            lua.Entry { key: lua.Value.from_str("record"), value: .Table([
+                lua.Entry { key: lua.Value.from_str("html"), value: lua.Value.from_str(now) },
+            ]) },
+        ])
+        try {
+            let got = call_plugin(dir, name, "__fire", event)?
+            if got.get_view("html") is .Some(h) {
+                if h.to_str() is .Some(text) { now = text.clone() }
+            }
+        } catch {
+            lua.Error { message, .. } => log_line(name, "page $path failed: $message")
+        }
+    }
+    now
+}
+
+/// The answer of the first plugin with a matching `route(...)`. The method "SITE" asks the
+/// `site(...)` functions instead.
+pub fn run_route(dir: str, method: str, path: str, query: Vec<(str, str)>, body: str, who: Option<Account>) -> Option<http.Response>
+    needs { sql.Db, http.SseHub, Kept, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { sql.Error }
+{
+    let params: Vec<lua.Entry> = []
+    for q in query { params.push(lua.Entry { key: lua.Value.from_str(q.0), value: lua.Value.from_str(q.1) }) }
+    let req: lua.Value = .Table([
+        lua.Entry { key: lua.Value.from_str("method"), value: lua.Value.from_str(method) },
+        lua.Entry { key: lua.Value.from_str("path"), value: lua.Value.from_str(path) },
+        lua.Entry { key: lua.Value.from_str("query"), value: .Table(params) },
+        lua.Entry { key: lua.Value.from_str("body"), value: lua.Value.from_str(body) },
+        lua.Entry { key: lua.Value.from_str("auth"), value: auth_value(who) },
+    ])
+    for name in plugins_for(dir, [method.clone(), "$method $path"])? {
+        let got = try { call_plugin(dir, name, "__route", req)? } catch {
+            lua.Error { message, .. } => {
+                log_line(name, "$method $path failed: $message")
+                return .Some(http.Response.error_json(500, "plugin", "the plugin '$name' failed; see its log"))
+            }
+        }
+        // Not kept by browsers, because an address can be changed later.
+        if got.get_view("location") is .Some(to) {
+            return .Some(http.Response.text(302, "").with_header("Location", to.to_str() ?? "/"))
+        }
+        if got.get_view("body") is .Some(b) {
+            let status = if got.get_view("status") is .Some(s) { (s.as_num() ?? 200.0).to_u16() } else { 200 }
+            if status < 200 || status > 599 { return .Some(http.Response.error_json(500, "plugin", "the plugin '$name' gave a bad status")) }
+            let kind = if got.get_view("type") is .Some(t) { t.to_str() ?? "text/plain" } else { "text/plain" }
+            return .Some(http.Response.text(status, b.to_str() ?? "").with_content_type(kind))
+        }
+    }
+    .None
+}

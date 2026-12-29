@@ -1,0 +1,14 @@
+{{! category (if one is shown: name, text, image), categories, products, base (this list's address), previous and next (page
+numbers). Each product is drawn by card.html }}
+<header class="banner{{#category}} tint-{{n}}{{/category}}">
+<div class="words"><h1>{{#category}}{{name}}{{/category}}{{^category}}All products{{/category}}</h1>{{#category}}{{#text}}<p>{{text}}</p>{{/text}}{{/category}}</div>
+{{#category}}{{#image}}<div class="pic"><img src="{{image}}" alt=""></div>{{/image}}{{/category}}
+</header>
+{{^products}}
+<p>There is nothing for sale here right now.</p>
+{{/products}}
+<ul class="grid">
+{{#products}}{{> card}}{{/products}}
+</ul>
+{{#previous}}<nav class="pager" aria-label="Pages"><a rel="prev" href="{{base}}?page={{previous}}">Previous</a> {{#next}}<a rel="next" href="{{base}}?page={{next}}">Next</a>{{/next}}</nav>{{/previous}}
+{{^previous}}{{#next}}<nav class="pager" aria-label="Pages"><a rel="next" href="{{base}}?page={{next}}">Next</a></nav>{{/next}}{{/previous}}

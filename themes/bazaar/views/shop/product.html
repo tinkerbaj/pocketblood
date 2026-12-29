@@ -1,0 +1,26 @@
+{{! A product: id, name, price, image, sold_out, max (the most one can order), description (finished HTML),
+categories (name, url), related (the category `more` is from),
+delivery (its price, or empty if free) others (are there any) and more (up to 4 of them) }}
+<div class="product">
+<div class="pic">{{#image}}<img src="{{image}}" alt="{{name}}">{{/image}}</div>
+<div class="about">
+{{#has_categories}}<p class="trail">{{#categories}}<a href="{{url}}">{{name}}</a>{{/categories}}</p>{{/has_categories}}
+<h1>{{name}}</h1>
+<p class="price">{{price}}</p>
+<p>{{{description}}}</p>
+{{#sold_out}}<p class="out">Sold out</p>{{/sold_out}}
+{{^sold_out}}
+<form data-add="{{id}}"><label>Quantity <input name="qty" type="number" min="1" max="{{max}}" value="1" required></label> <button>Add to cart</button></form>
+<p role="status"></p>
+{{/sold_out}}
+<p class="muted">{{#delivery}}Delivery is {{delivery}} per order.{{/delivery}}{{^delivery}}Free delivery.{{/delivery}}</p>
+</div>
+</div>
+{{#others}}
+<section class="more">
+<h2>{{#related}}More from {{name}}{{/related}}{{^related}}New in the shop{{/related}}</h2>
+<ul class="grid">
+{{#more}}{{> card}}{{/more}}
+</ul>
+</section>
+{{/others}}

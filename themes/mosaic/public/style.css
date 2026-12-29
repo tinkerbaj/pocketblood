@@ -1,0 +1,176 @@
+/* Mosaic: product pictures edge to edge like tiles, very large type and one strong blue. */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-height: 100svh; margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.55 var(--font); overflow-x: clip; }
+h1, h2 { margin: 0; text-wrap: balance; overflow-wrap: break-word; }
+img { display: block; max-width: 100%; }
+a { color: inherit; text-underline-offset: .2em; }
+:is(a, button, input, textarea, summary):focus-visible { outline: 3px solid var(--focus, var(--accent)); outline-offset: 3px; }
+.skip { position: absolute; left: -99rem; z-index: 9; padding: .75rem 1rem; background: var(--text); color: var(--bg); }
+.skip:focus { left: .5rem; top: .5rem; }
+main ul:where(.grid, .hero ul, .low ul, .journal ul) { list-style: none; margin: 0; padding: 0; }
+
+/* Everything keeps the page's side margins, except sections, which draw their own ground. */
+main:where(:not(.page)) > :where(*) { margin-inline: var(--edge); }
+main > section { margin-inline: 0; padding-inline: var(--edge); }
+.page { width: 100%; max-width: calc(44rem + 2 * var(--edge)); margin: 0 auto; padding: 3rem var(--edge) 5rem; }
+main > .toast { position: fixed; z-index: 8; left: 50%; bottom: 1.25rem; translate: -50%; width: max-content; max-width: calc(100vw - 2rem); margin: 0; padding: .875rem 1.5rem; background: var(--text); color: var(--bg); border-radius: var(--round); box-shadow: 0 8px 24px rgb(0 0 0 / .2); --focus: var(--bg); }
+main > .toast:empty { display: none; }
+
+/* Header */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1rem, 3vw, 2.5rem); padding: .75rem var(--edge); }
+.top a, .foot a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75rem; text-decoration: none; }
+.top a:hover, .foot a:hover, .top [aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
+.top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1rem, 2vw, 1.75rem); }
+.top .bag { margin-left: auto; }
+@media (max-width: 39.99rem) { .top nav { order: 1; width: 100%; } }
+.bag span:empty { display: none; }
+
+/* Shop */
+#cart-status:has(~ #cart[hidden]) { margin-bottom: 4rem; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 48rem) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.pic { display: block; position: relative; overflow: hidden; aspect-ratio: 1; background: var(--surface); }
+.shop .pic img, .hero img { width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; border-radius: 0; background: none; transition: scale .5s cubic-bezier(.2, .8, .2, 1); }
+@media (hover: hover) { a:hover .pic img, .hero a:hover img { scale: 1.03; } }
+.card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; gap: 0 .5rem; }
+.card > a { grid-column: 1 / -1; align-self: stretch; text-decoration: none; }
+.card a:hover strong { text-decoration: underline; text-decoration-thickness: 2px; }
+.card strong { display: block; padding-block: .75rem .375rem; line-height: 1.3; overflow-wrap: break-word; }
+.shop .card form { display: block; }
+.shop .card button { min-height: 2.75rem; padding: .25rem clamp(.75rem, 1.2vw, 1rem); }
+.out { color: var(--muted); }
+.button, .shop button:not(.quiet) { transition: background .15s, color .15s, scale .15s; }
+.button { display: inline-flex; align-items: center; min-height: 3.25rem; padding: .5rem 1.75rem; font-weight: 600; text-decoration: none; border-radius: var(--round); background: var(--accent); color: var(--on-accent); }
+:is(.button, .shop button):active { scale: .97; }
+.pager { display: flex; gap: 1rem; margin-block: 2.5rem 5rem; }
+.pager a { display: inline-flex; align-items: center; min-height: 3rem; padding: 0 1.5rem; border: 2px solid var(--text); border-radius: var(--round); font-weight: 600; text-decoration: none; }
+.pager a:hover { background: var(--text); color: var(--bg); }
+.shop .product { margin-top: 0; }
+.shop .product > .pic img { view-transition-name: product; }
+.shop .product form { margin-block: 1.75rem .5rem; }
+.muted { color: var(--muted); }
+#cart-status { font-size: 1.125rem; }
+.shop #cart { display: grid; gap: 3rem 5rem; margin-bottom: 5rem; }
+.shop #cart[hidden] { display: none; }
+.shop #lines table { max-width: none; margin-top: 0; }
+@media (min-width: 60rem) { .shop #cart { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; } }
+.shop #checkout { max-width: none; margin-top: 1.25rem; }
+main.shop > table { margin-bottom: 5rem; }
+
+/* Pages made of blocks */
+.page .b-cards:has(> :nth-child(3)) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+
+/* Blog */
+.journal .pic, .blog > article:not(.post) img { aspect-ratio: 4 / 3; }
+.blog > nav { display: flex; gap: 1.5rem; margin-block: 3rem 5rem; }
+.blog time { display: block; padding-top: .375rem; color: var(--muted); }
+.blog > article:not(.post) { display: grid; gap: 0 2.5rem; padding-block: 1.75rem; border-top: 1px solid var(--line); }
+.blog > article:not(.post) h2 a { text-decoration: none; }
+.blog > article:not(.post) h2 a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+.blog > article:not(.post) p { max-width: 38rem; margin: .75rem 0 0; }
+@media (min-width: 48rem) {
+  .blog > article:not(.post):has(img) { grid-template-columns: 18rem 1fr; grid-template-rows: auto auto 1fr; }
+  .blog > article:not(.post) img { grid-row: 1 / 4; margin: 0; }
+}
+.blog > .post { max-width: 44rem; margin-inline: auto; padding-inline: 1.25rem; }
+.post p, .post li { font-size: 1.125rem; line-height: 1.7; }
+.post img { margin-block: 2rem; }
+.blog > .post + p { max-width: 44rem; margin: 2rem auto 5rem; padding-inline: 1.25rem; }
+
+/* Footer */
+.foot { padding: 2.5rem var(--edge) 1.5rem; overflow: hidden; }
+.foot .big { margin: 0 0 2rem; font-size: clamp(4rem, 22vw, 21rem); line-height: 1.1; overflow-wrap: anywhere; }
+.foot > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 3rem; }
+.foot nav, .foot nav[aria-label=Footer] { display: flex; flex-wrap: wrap; gap: 0 1.75rem; margin: 0; padding: 0; border: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-group(product) { animation-duration: .45s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+  @keyframes rise { from { opacity: 0; translate: 0 1.5rem; } }
+  .hero :is(h1, p, .button, li) { animation: rise .7s cubic-bezier(.2, .8, .2, 1) backwards; }
+  .hero li:nth-child(1) { animation-delay: .08s; } .hero li:nth-child(2) { animation-delay: .16s; }
+  .hero li:nth-child(3) { animation-delay: .24s; } .hero li:nth-child(4) { animation-delay: .32s; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, ::before, ::after { transition: none !important; } }
+
+/* ---- the look ---- */
+h1, h2, .brand, .big { font-weight: 800; letter-spacing: -.045em; line-height: .95; }
+main:not(.page) > h1 { margin-block: clamp(2.5rem, 6vw, 5rem) clamp(1.5rem, 3vw, 2.5rem); }
+h1, .shop h1, .shop > section > h2 { font-size: clamp(2.75rem, 8vw, 7.5rem); line-height: .95; }
+@media (min-width: 40rem) { .top { position: sticky; top: 0; z-index: 5; } }
+.top { background: var(--bg); border-bottom: 1px solid var(--line); font-weight: 600; }
+.brand { font-size: 1.5rem; }
+.shop button:hover, .button:hover { background: var(--text); color: var(--bg); border-color: var(--text); }
+.shop button.quiet:hover { background: var(--surface); color: var(--text); }
+.pic, .shop .pic { border-radius: 0; }
+
+.shop > .hero { padding: 0; }
+.hero { display: grid; background: var(--accent); color: var(--on-accent); --focus: #fff; }
+.hero .say { display: flex; flex-direction: column; align-items: start; gap: 1.5rem; padding: clamp(2rem, 4vw, 4rem) var(--edge); }
+.shop .hero h1 { margin: 0 0 auto; font-size: clamp(3.25rem, 8.2vw, 9.5rem); letter-spacing: -.055em; line-height: .9; }
+.hero p { margin: 0; font-size: 1.25rem; }
+.hero .button { background: #fff; color: var(--text); }
+.hero ul { display: grid; grid-template-columns: 1fr 1fr; }
+.hero li { background: #fff; --focus: var(--accent); }
+.hero li a { display: block; text-decoration: none; }
+.hero li img { aspect-ratio: 1; }
+.hero li a:focus-visible { outline-offset: -4px; }
+.tag { display: block; padding: .625rem .875rem; background: #fff; color: var(--text); font-size: .9375rem; line-height: 1.35; }
+@media (min-width: 60rem) {
+  .hero { grid-template-columns: 1fr 1fr; min-height: min(calc(100svh - 4.3rem), 64rem); }
+  .hero ul { grid-template-rows: 1fr 1fr; }
+  .hero li { position: relative; overflow: hidden; }
+  .hero li a { position: absolute; inset: 0; }
+  .tag { position: absolute; left: .75rem; bottom: .75rem; max-width: calc(100% - 1.5rem); padding: .375rem .625rem; }
+}
+
+.new { padding-block: clamp(3.5rem, 7vw, 7rem) clamp(3rem, 6vw, 6rem); }
+.new h2 { margin-bottom: clamp(1.5rem, 3vw, 3rem); }
+.new > p { margin: 3rem 0 0; }
+/* The grids reach both edges of the window, with their text kept clear of the pictures. */
+:is(.new, .more) .grid { margin-inline: calc(-1 * var(--edge)); }
+.shop > .grid { margin-inline: 0; }
+.grid { row-gap: 1.75rem; }
+.grid .card > :is(.price, .out, form) { margin-inline: clamp(.625rem, 1.2vw, .875rem); }
+.grid .card .price { margin-right: 0; }
+.grid .card strong { padding-inline: clamp(.625rem, 1.2vw, .875rem); }
+.shop .card button { background: none; border: 2px solid var(--text); color: var(--text); font-weight: 600; min-height: 2.75rem; }
+.shop .card button:hover { background: var(--text); color: var(--bg); }
+@media (min-width: 60rem) { .grid.five { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+.low { padding-block: clamp(3.5rem, 7vw, 7rem); background: var(--text); color: var(--bg); --focus: #fff; --surface: #232a33; }
+.low ul { display: grid; grid-auto-flow: column; grid-auto-columns: min(70vw, 19rem); gap: 1rem; margin: clamp(1.5rem, 3vw, 3rem) calc(-1 * var(--edge)) 0; padding: 4px var(--edge) 1rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--edge); scrollbar-color: #78828e transparent; }
+.low li { scroll-snap-align: start; }
+.shop .low .card button { border-color: currentColor; color: inherit; }
+.shop .low .card button:hover { background: var(--bg); color: var(--text); }
+.low .out { color: #b4bcc6; }
+
+.journal { padding-block: clamp(3.5rem, 7vw, 7rem); }
+.journal ul { display: grid; gap: 2rem; margin-top: clamp(1.5rem, 3vw, 3rem); }
+.journal strong { display: block; padding-top: 1rem; font-size: 1.375rem; line-height: 1.2; letter-spacing: -.02em; }
+.journal a { display: block; text-decoration: none; }
+.journal a:hover strong { text-decoration: underline; text-decoration-thickness: 2px; }
+@media (min-width: 48rem) { .journal ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+main > .grid + .pager { margin-top: 3rem; }
+.shop > .product { gap: 0; margin-block: 0; margin-inline: 0; border-bottom: 1px solid var(--line); }
+.shop .product h1 { font-size: clamp(2.5rem, 5vw, 5rem); }
+.shop .price { font-size: inherit; }
+.product .about { padding: clamp(2rem, 5vw, 5rem) var(--edge); }
+.shop .product .price { font-size: 1.75rem; font-weight: 600; }
+.shop .product button { min-height: 3.25rem; padding-inline: 2rem; font-weight: 600; }
+.shop .product input { min-height: 3.25rem; }
+@media (min-width: 60rem) {
+  .shop .product { grid-template-columns: 1.1fr 1fr; }
+  .product > .pic { height: min(calc(100svh - 4.3rem), 56rem); aspect-ratio: auto; }
+  .product .about { align-self: center; }
+}
+.more { padding-block: clamp(3rem, 6vw, 5rem); }
+.shop > .more > h2 { margin-bottom: 2rem; font-size: clamp(2rem, 4vw, 3.5rem); }
+.checkout h2 { font-size: 2rem; }
+.blog h2 { font-size: clamp(1.5rem, 3vw, 2.25rem); line-height: 1.05; letter-spacing: -.03em; }
+.post h1 { margin-block: 3.5rem 1rem; font-size: clamp(2.5rem, 6vw, 4.5rem); }
+.post h2 { margin-top: 2.5rem; }
+.foot { background: var(--accent); color: var(--on-accent); --focus: #fff; font-weight: 600; }
+.foot .big { letter-spacing: -.07em; }
