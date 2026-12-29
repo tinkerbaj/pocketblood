@@ -4,17 +4,61 @@ A small website and backend in one program, written in [Blood](https://github.co
 You get an admin, a database, accounts, a REST API with live updates, and a site with themes and plugins.
 Themes and plugins are plain files: change them while it runs, with no rebuild or restart.
 
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/tinkerbaj/pocketblood)
+
+![The homepage of a shop with the bazaar theme](docs/images/bazaar.webp)
+
 **Plugins included:** a shop (products, categories, cart, orders), a blog, pages made of blocks with menus, and a small example.
 **Themes included:** `bazaar`, `evergreen` and `mosaic` for shops, and `broadsheet`, `garden`, `midnight`, `poster` and `default`.
 
 > **Early software.** Blood is pre-alpha, and its encryption code hasn't been audited. Try PocketBlood with data you can afford to lose.
 
+- [Pictures](#pictures)
+- [Try it in your browser](#try-it-in-your-browser), with nothing to install
 - [Install](#install): [Linux](#linux), [macOS](#macos), [Windows](#windows)
 - [Start it](#start-it)
 - [Use it](#use-it): [theme](#choose-a-theme), [shop](#open-a-shop), [blog](#write-a-blog), [pages and menus](#make-pages-and-menus), [logo and email](#add-your-logo-and-email)
 - [Keep it running](#keep-it-running), [put it online](#put-it-online), [back up](#back-up), [update](#update)
 - [If something goes wrong](#if-something-goes-wrong)
 - For developers: [themes](#themes), [plugins](#plugins), [settings](#settings), [API](#api)
+
+## Pictures
+
+The products and posts are examples. A new site starts empty.
+
+| Theme `evergreen` | Theme `mosaic` |
+|---|---|
+| <img src="docs/images/evergreen.webp" alt="Homepage with a green top and a row of products"> | <img src="docs/images/mosaic.webp" alt="Homepage with a blue panel beside a grid of products"> |
+
+| A product | The blog |
+|---|---|
+| <img src="docs/images/product.webp" alt="Product page with a picture, price and Add to cart button"> | <img src="docs/images/blog.webp" alt="List of blog posts with pictures"> |
+
+| Admin: products | Admin: page editor |
+|---|---|
+| <img src="docs/images/admin-products.webp" alt="List of products with stock and prices"> | <img src="docs/images/admin-page-editor.webp" alt="Page editor with blocks on the left and the page in the middle"> |
+
+| Admin: themes | Admin: settings |
+|---|---|
+| <img src="docs/images/admin-themes.webp" alt="List of themes, each with a Use theme button"> | <img src="docs/images/admin-settings.webp" alt="Settings with site name, logo and icon"> |
+
+On a phone:
+
+<img src="docs/images/phone-home.webp" alt="Shop homepage on a phone" width="300"> <img src="docs/images/phone-product.webp" alt="Product page on a phone" width="300">
+
+## Try it in your browser
+
+GitHub Codespaces runs PocketBlood on a computer at GitHub. You need a GitHub account, and it counts towards your account's free Codespaces hours.
+
+1. Open <https://codespaces.new/tinkerbaj/pocketblood> and press **Create codespace**.
+2. Wait a few minutes while it installs Blood and builds. The server then starts by itself.
+3. In the terminal there, [make your admin account](#start-it) (step 1 only).
+4. Open the **Ports** tab and press the globe next to **PocketBlood**. Add `/_/` to the address for the admin.
+
+Only you can open that address. The codespace stops when you leave it alone for a while, and starts the server again when you come back.
+GitHub deletes codespaces that aren't used for a long time, with everything in them, so use it to try things and not to run a real site.
+
+If the page doesn't open, `cat /tmp/pocketblood.log` shows what the server printed.
 
 ## Install
 

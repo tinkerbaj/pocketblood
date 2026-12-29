@@ -1,0 +1,9 @@
+{
+  "name": "PocketBlood",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "remoteEnv": { "PATH": "${containerEnv:PATH}:/home/vscode/.blood/bin" },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "nohup setsid ./pocketblood serve > /tmp/pocketblood.log 2>&1 & sleep 1",
+  "forwardPorts": [8090],
+  "portsAttributes": { "8090": { "label": "PocketBlood", "onAutoForward": "notify" } }
+}
