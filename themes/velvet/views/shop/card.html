@@ -1,0 +1,5 @@
+{{! One product in a grid. Used by the homepage, the shop and the product page }}
+<li class="card"><a href="{{url}}"><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span><strong>{{name}}</strong></a>
+<span class="price">{{price}}</span>
+{{#sold_out}}<span class="out">Sold out</span>{{/sold_out}}
+{{^sold_out}}<form data-add="{{id}}" data-max="{{max}}"><button aria-label="Add {{name}} to cart">Add</button></form>{{/sold_out}}</li>

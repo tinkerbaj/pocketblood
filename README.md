@@ -6,14 +6,31 @@ Themes and plugins are plain files: change them while it runs, with no rebuild o
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/tinkerbaj/pocketblood)
 
-![The homepage of a shop with the bazaar theme](docs/images/bazaar.webp)
+![Choosing a theme in the admin changes the open shop beside it, and so does saving a color](docs/images/live.webp)
 
-**Plugins included:** a shop (products, categories, cart, orders), a blog, pages made of blocks with menus, and a small example.
-**Themes included:** `bazaar`, `evergreen` and `mosaic` for shops, and `broadsheet`, `garden`, `midnight`, `poster` and `default`.
+**[Watch the 45-second tour](docs/tour.mp4)** (no sound): a shop, themes, live editing and the page editor.
+
+## What it can do
+
+| | |
+|---|---|
+| **Sell things** | Products with stock and pictures, categories, a cart, orders, and an email for each order. Customers pay as you tell them to: there are no card payments |
+| **Publish** | A blog, and pages you build from blocks, with menus and a phone preview |
+| **Change its look while it runs** | Nine themes. Switch one, or save a file, and open pages update by themselves |
+| **Store your app's data** | Collections you define in the admin, with a rule for who may list, view, create, update and delete |
+| **Be a backend** | Accounts, a REST API, and live updates over server-sent events |
+| **Grow** | Plugins in Lua, in a sandbox with time and memory limits: routes, events, HTML views and their own admin pages |
+| **Stay small** | One program and one SQLite file. No Node, no Docker, no separate database |
+
+The API in three lines, for a collection named `notes` that anyone may read and add to:
+
+    curl http://127.0.0.1:8090/api/collections/notes/records -d '{"text":"Hello"}'
+    curl "http://127.0.0.1:8090/api/collections/notes/records?sort=-created"
+    curl -N "http://127.0.0.1:8090/api/realtime?topics=notes"     # prints each change as it happens
 
 > **Early software.** Blood is pre-alpha, and its encryption code hasn't been audited. Try PocketBlood with data you can afford to lose.
 
-- [Pictures](#pictures)
+- [What it can do](#what-it-can-do) and [pictures](#pictures)
 - [Try it in your browser](#try-it-in-your-browser), with nothing to install
 - [Install](#install): [Linux](#linux), [macOS](#macos), [Windows](#windows)
 - [Start it](#start-it)
@@ -26,25 +43,35 @@ Themes and plugins are plain files: change them while it runs, with no rebuild o
 
 The products and posts are examples. A new site starts empty.
 
-| Theme `evergreen` | Theme `mosaic` |
-|---|---|
-| <img src="docs/images/evergreen.webp" alt="Homepage with a green top and a row of products"> | <img src="docs/images/mosaic.webp" alt="Homepage with a blue panel beside a grid of products"> |
+**Theme `velvet`**, the newest: the four latest products stand on a stair, and the category you point at shows its picture.
 
-| A product | The blog |
-|---|---|
-| <img src="docs/images/product.webp" alt="Product page with a picture, price and Add to cart button"> | <img src="docs/images/blog.webp" alt="List of blog posts with pictures"> |
+![Dark red homepage with four products in arches on rising steps](docs/images/velvet.webp)
 
-| Admin: products | Admin: page editor |
+| Categories in `velvet` | A product in `velvet` |
 |---|---|
-| <img src="docs/images/admin-products.webp" alt="List of products with stock and prices"> | <img src="docs/images/admin-page-editor.webp" alt="Page editor with blocks on the left and the page in the middle"> |
+| <img src="docs/images/velvet-categories.webp" alt="Large category names beside an arch with a pan and a colander"> | <img src="docs/images/velvet-product.webp" alt="Product page with a watering can in a tall arch"> |
 
-| Admin: themes | Admin: settings |
+| Theme `bazaar` | Theme `evergreen` |
 |---|---|
-| <img src="docs/images/admin-themes.webp" alt="List of themes, each with a Use theme button"> | <img src="docs/images/admin-settings.webp" alt="Settings with site name, logo and icon"> |
+| <img src="docs/images/bazaar.webp" alt="Homepage with a red slider and a row of categories"> | <img src="docs/images/evergreen.webp" alt="Homepage with a green top and a row of products"> |
+
+| Theme `mosaic` | A product in `bazaar` |
+|---|---|
+| <img src="docs/images/mosaic.webp" alt="Homepage with a blue panel beside a grid of products"> | <img src="docs/images/product.webp" alt="Product page with a picture, price and Add to cart button"> |
+
+| The blog | Admin: page editor |
+|---|---|
+| <img src="docs/images/blog.webp" alt="List of blog posts with pictures"> | <img src="docs/images/admin-page-editor.webp" alt="Page editor with blocks on the left and the page in the middle"> |
+
+| Admin: products | Admin: themes | Admin: settings |
+|---|---|---|
+| <img src="docs/images/admin-products.webp" alt="List of products with stock and prices"> | <img src="docs/images/admin-themes.webp" alt="List of themes, each with a Use theme button"> | <img src="docs/images/admin-settings.webp" alt="Settings with site name, logo and icon"> |
+
+`broadsheet`, `garden`, `midnight`, `poster` and `default` are smaller themes for sites without a shop homepage.
 
 On a phone:
 
-<img src="docs/images/phone-home.webp" alt="Shop homepage on a phone" width="300"> <img src="docs/images/phone-product.webp" alt="Product page on a phone" width="300">
+<img src="docs/images/velvet-phone.webp" alt="The velvet homepage on a phone" width="260"> <img src="docs/images/phone-home.webp" alt="The bazaar homepage on a phone" width="260"> <img src="docs/images/phone-product.webp" alt="Product page on a phone" width="260">
 
 ## Try it in your browser
 
@@ -79,14 +106,14 @@ You need glibc 2.27 or newer, Clang 16 or newer, Git and curl. On x86-64, the pr
 
 Then install Blood, and build PocketBlood:
 
-    curl -fsSL https://blood-lang.org/install.sh | sh
+    curl -fsSL https://blood-lang.org/install.sh | BLOOD_VERSION=0.0.26 sh
     export PATH="$HOME/.blood/bin:$PATH"
 
     git clone https://github.com/tinkerbaj/pocketblood.git
     cd pocketblood
     blood build pocketblood.main --opt 1 -o pocketblood
 
-The build takes a few minutes. If you don't have Blood 0.0.26, which this project uses, Blood offers to download it.
+The build takes a few minutes. This project uses Blood 0.0.26. If you already have a newer Blood that refuses it, run `export BLOOD_TOOLCHAIN=0.0.26` first.
 Add the `export` line to `~/.bashrc` or `~/.zshrc`, so that new terminals find `blood` too.
 
 ### macOS
@@ -143,7 +170,7 @@ Under **Themes**, press **Use theme**. Open pages change by themselves. You can 
 
 1. Open **Shop** and fill in the name, currency, delivery price and how to pay. That text is shown after an order; there are no card payments.
 2. Add **Products** with a price, stock and image, and put them in **Categories**.
-3. Choose `bazaar`, `evergreen` or `mosaic` as the theme, which make the homepage out of your products. `bazaar` also shows your **Slides**.
+3. Choose `velvet`, `bazaar`, `evergreen` or `mosaic` as the theme, which make the homepage out of your products. `bazaar` also shows your **Slides**.
 4. Orders arrive under **Orders**, where you mark them as paid, shipped or cancelled. Cancelling puts the stock back.
 
 The shop is at `/shop`, and a product at an address such as `/shop/blue-mug`.
@@ -240,6 +267,7 @@ Then restart the server. It updates the database by itself.
 | What you see | What to do |
 |---|---|
 | `blood: command not found` | `export PATH="$HOME/.blood/bin:$PATH"` |
+| `older than the minimum allowed checkout pin` | Your Blood is newer than this project's. Run `export BLOOD_TOOLCHAIN=0.0.26`, then build again |
 | The build can't find `clang`, or says it is too old | Install Clang 16 or newer |
 | `Illegal instruction` | The processor is older than Blood expects. Build with `BLOOD_CPU=generic blood build pocketblood.main --opt 1 -o pocketblood` |
 | The server says the address is in use | Something else has port 8090. Use another: `./pocketblood serve . 9000` |
@@ -258,7 +286,7 @@ A theme is a folder, `themes/NAME/`:
 | `views/PLUGIN/*.html` | Used in place of that plugin's views with the same name. |
 | `views/*.html` | Used for every plugin. One `views/layout.html` frames the whole site, and `{{> head}}` in it loads what each plugin needs. |
 
-`mosaic`, `evergreen` and `bazaar` are shop themes: their `views/shop/home.html` makes the homepage out of your products.
+`velvet`, `mosaic`, `evergreen` and `bazaar` are shop themes: their `views/shop/home.html` makes the homepage out of your products.
 `bazaar` also has a slider and a section for each category. Both are edited in the admin, under Shop.
 `<nav aria-label="Categories" data-shop-categories></nav>` in a layout is filled with links to the categories.
 In a layout, `data-shop-name` on an element fills in the site's name (the shop's, if the site has none), and `<nav aria-label="Footer"></nav>` is where the

@@ -1,0 +1,43 @@
+{{! The homepage. title (the shop's name), featured (the 4 newest products), categories (name, text, url, image), products
+(the next 10), low (6 with the lowest prices), from (the lowest of those prices), posts (the 3 newest), has_posts and
+delivery (its price, or empty if free) }}
+<section class="hero">
+<h1><span>Something good</span> <span>to keep</span></h1>
+<div class="say">
+<p>{{#delivery}}Delivery is {{delivery}} per order.{{/delivery}}{{^delivery}}Free delivery on every order.{{/delivery}}</p>
+<a class="button" href="/shop">Shop all products</a>
+</div>
+<ul>
+{{#featured}}<li><a href="{{url}}"><span class="pic">{{#image}}<img src="{{image}}" alt="">{{/image}}</span><span class="words"><strong>{{name}}</strong> <span class="price">{{price}}</span></span></a></li>{{/featured}}
+</ul>
+</section>
+{{#has_categories}}
+<section class="rooms">
+<h2>Find your way</h2>
+<ul>
+{{#categories}}<li><a href="{{url}}"><strong>{{name}}</strong><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span></a></li>{{/categories}}
+</ul>
+</section>
+{{/has_categories}}
+<section class="new">
+<div class="head"><h2>Just arrived</h2> <a href="/shop">See all products</a></div>
+<ul class="grid five">
+{{#products}}{{> card}}{{/products}}
+</ul>
+</section>
+{{#from}}
+<section class="low">
+<h2>Little things, from {{from}}</h2>
+<ul>
+{{#low}}<li><a href="{{url}}"><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span><strong>{{name}}</strong><span class="price">{{price}}</span></a></li>{{/low}}
+</ul>
+</section>
+{{/from}}
+{{#has_posts}}
+<section class="journal">
+<div class="head"><h2>From the blog</h2> <a href="/blog">Read the blog</a></div>
+<ul>
+{{#posts}}<li><a href="{{url}}"><span class="pic">{{#image}}<img src="{{image}}" alt="" loading="lazy">{{/image}}</span><strong>{{title}}</strong></a></li>{{/posts}}
+</ul>
+</section>
+{{/has_posts}}

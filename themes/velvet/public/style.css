@@ -1,0 +1,204 @@
+/* Velvet: an oxblood room, heavy serif letters, arches, and products that stand on a stair. */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-height: 100svh; margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.55 var(--font); overflow-x: clip; }
+h1, h2 { margin: 0; text-wrap: balance; overflow-wrap: break-word; }
+img { display: block; max-width: 100%; }
+a { color: inherit; text-underline-offset: .2em; }
+:is(a, button, input, textarea, summary):focus-visible { outline: 3px solid var(--focus, var(--accent)); outline-offset: 3px; }
+.skip { position: absolute; left: -99rem; z-index: 9; padding: .75rem 1rem; background: var(--text); color: var(--bg); }
+.skip:focus { left: .5rem; top: .5rem; }
+main ul:where(.grid, .hero ul, .low ul, .journal ul) { list-style: none; margin: 0; padding: 0; }
+
+/* Everything keeps the page's side margins, except sections, which draw their own ground. */
+main:where(:not(.page)) > :where(*) { margin-inline: var(--edge); }
+main > section { margin-inline: 0; padding-inline: var(--edge); }
+.page { width: 100%; max-width: calc(44rem + 2 * var(--edge)); margin: 0 auto; padding: 3rem var(--edge) 5rem; }
+main > .toast { position: fixed; z-index: 8; left: 50%; bottom: 1.25rem; translate: -50%; width: max-content; max-width: calc(100vw - 2rem); margin: 0; padding: .875rem 1.5rem; background: var(--text); color: var(--bg); border-radius: var(--round); box-shadow: 0 8px 24px rgb(0 0 0 / .2); --focus: var(--bg); }
+main > .toast:empty { display: none; }
+
+/* Header */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1rem, 3vw, 2.5rem); padding: .75rem var(--edge); }
+.top a, .foot a { display: inline-flex; align-items: center; gap: .25rem; min-height: 2.75rem; text-decoration: none; }
+.top a:hover, .foot a:hover, .top [aria-current] { text-decoration: underline; text-decoration-thickness: 2px; }
+.top nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1rem, 2vw, 1.75rem); }
+.top .bag { margin-left: auto; }
+@media (max-width: 39.99rem) { .top nav { order: 1; width: 100%; } }
+.bag span:empty { display: none; }
+
+/* Shop */
+#cart-status:has(~ #cart[hidden]) { margin-bottom: 4rem; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 48rem) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.pic { display: block; position: relative; overflow: hidden; aspect-ratio: 1; background: var(--surface); }
+.shop .pic img, .hero img { width: 100%; height: 100%; aspect-ratio: auto; object-fit: cover; border-radius: 0; background: none; transition: scale .5s cubic-bezier(.2, .8, .2, 1); }
+@media (hover: hover) { a:hover .pic img, .hero a:hover img { scale: 1.03; } }
+.card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; gap: 0 .5rem; }
+.card > a { grid-column: 1 / -1; align-self: stretch; text-decoration: none; }
+.card a:hover strong { text-decoration: underline; text-decoration-thickness: 2px; }
+.card strong { display: block; padding-block: .75rem .375rem; line-height: 1.3; overflow-wrap: break-word; }
+.shop .card form { display: block; }
+.shop .card button { min-height: 2.75rem; padding: .25rem clamp(.75rem, 1.2vw, 1rem); }
+.out { color: var(--muted); }
+.button, .shop button:not(.quiet) { transition: background .15s, color .15s, scale .15s; }
+.button { display: inline-flex; align-items: center; min-height: 3.25rem; padding: .5rem 1.75rem; font-weight: 600; text-decoration: none; border-radius: var(--round); background: var(--accent); color: var(--on-accent); }
+:is(.button, .shop button):active { scale: .97; }
+.pager { display: flex; gap: 1rem; margin-block: 2.5rem 5rem; }
+.pager a { display: inline-flex; align-items: center; min-height: 3rem; padding: 0 1.5rem; border: 2px solid var(--text); border-radius: var(--round); font-weight: 600; text-decoration: none; }
+.pager a:hover { background: var(--text); color: var(--bg); }
+.shop .product { margin-top: 0; }
+.shop .product > .pic img { view-transition-name: product; }
+.shop .product form { margin-block: 1.75rem .5rem; }
+.muted { color: var(--muted); }
+#cart-status { font-size: 1.125rem; }
+.shop #cart { display: grid; gap: 3rem 5rem; margin-bottom: 5rem; }
+.shop #cart[hidden] { display: none; }
+.shop #lines table { max-width: none; margin-top: 0; }
+@media (min-width: 60rem) { .shop #cart { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; } }
+.shop #checkout { max-width: none; margin-top: 1.25rem; }
+main.shop > table { margin-bottom: 5rem; }
+
+/* Pages made of blocks */
+.page .b-cards:has(> :nth-child(3)) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+
+/* Blog */
+.journal .pic, .blog > article:not(.post) img { aspect-ratio: 4 / 3; }
+.blog > nav { display: flex; gap: 1.5rem; margin-block: 3rem 5rem; }
+.blog time { display: block; padding-top: .375rem; color: var(--muted); }
+.blog > article:not(.post) { display: grid; gap: 0 2.5rem; padding-block: 1.75rem; border-top: 1px solid var(--line); }
+.blog > article:not(.post) h2 a { text-decoration: none; }
+.blog > article:not(.post) h2 a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
+.blog > article:not(.post) p { max-width: 38rem; margin: .75rem 0 0; }
+@media (min-width: 48rem) {
+  .blog > article:not(.post):has(img) { grid-template-columns: 18rem 1fr; grid-template-rows: auto auto 1fr; }
+  .blog > article:not(.post) img { grid-row: 1 / 4; margin: 0; }
+}
+.blog > .post { max-width: 44rem; margin-inline: auto; padding-inline: 1.25rem; }
+.post p, .post li { font-size: 1.125rem; line-height: 1.7; }
+.post img { margin-block: 2rem; }
+.blog > .post + p { max-width: 44rem; margin: 2rem auto 5rem; padding-inline: 1.25rem; }
+
+/* Footer */
+.foot { padding: 2.5rem var(--edge) 1.5rem; overflow: hidden; }
+.foot .big { margin: 0 0 2rem; font-size: clamp(4rem, 22vw, 21rem); line-height: 1.1; overflow-wrap: anywhere; }
+.foot > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 3rem; }
+.foot nav, .foot nav[aria-label=Footer] { display: flex; flex-wrap: wrap; gap: 0 1.75rem; margin: 0; padding: 0; border: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-group(product) { animation-duration: .45s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+  @keyframes rise { from { opacity: 0; translate: 0 1.5rem; } }
+  @keyframes step { from { translate: 0 100%; } }
+  .hero :is(h1, .say) { animation: rise .7s cubic-bezier(.2, .8, .2, 1) backwards; }
+  .hero li { animation: step .9s calc(var(--n) * .09s) cubic-bezier(.2, .8, .2, 1) backwards; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, ::before, ::after { transition: none !important; } }
+
+/* ---- the look ---- */
+h1, h2, .brand, .big { font-family: var(--display); font-weight: 900; letter-spacing: -.02em; line-height: 1; }
+main:not(.page) > h1 { margin-block: clamp(2.5rem, 6vw, 5rem) clamp(1.5rem, 3vw, 2.5rem); }
+h1, .shop h1 { font-size: clamp(2.75rem, 7vw, 6.5rem); line-height: 1; }
+main > section:not(.b-section) h2 { font-size: clamp(2.5rem, 5.5vw, 5rem); }
+.brand { font-size: 1.75rem; }
+.bag { padding-inline: 1.25rem; border: 1px solid var(--muted); border-radius: var(--round); }
+.top .bag:hover { background: var(--text); border-color: var(--text); color: var(--bg); text-decoration: none; }
+@media (min-width: 60rem) {
+  .top { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .top nav { grid-area: 1 / 1; }
+  .top .brand { grid-area: 1 / 2; font-size: 2.25rem; }
+  .top .bag { grid-area: 1 / 3; }
+}
+.shop button:not(.quiet), .shop button.quiet { border-radius: var(--round); }
+.shop button:not(.quiet), .button { font-weight: 600; }
+.shop button:not(.quiet):hover, .button:hover { background: var(--text); border-color: var(--text); color: var(--bg); }
+.pic { border-radius: var(--radius); }
+
+/* The stair: the newest product is on the highest step, at the right. Each picture stands on a block that holds its name. */
+.hero { overflow: clip; }
+.shop .hero h1 { font-size: clamp(2.5rem, 14.5vw, 6rem); line-height: .95; letter-spacing: -.03em; padding-top: 1.5rem; }
+.hero .say p { margin: 1rem 0 1.25rem; font-size: 1.125rem; }
+.hero ul { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem 0; align-items: end; margin-top: 2.5rem; margin-inline: calc(-1 * var(--edge)); }
+.hero li { --n: 3; --block: #a8243a; --ink: #fff; }
+.hero li:nth-child(2) { --n: 2; --block: #8a1a30; }
+.hero li:nth-child(3) { --n: 1; --block: #6d1326; }
+.hero li:nth-child(4) { --n: 0; --block: #540d1d; }
+.hero li a { display: flex; flex-direction: column; height: 100%; text-decoration: none; --focus: var(--blush); outline-offset: -3px; }
+.hero .pic { width: 78%; aspect-ratio: 1 / 1.12; margin-inline: auto; border-radius: 50vw 50vw 0 0; }
+.hero .words { flex: 1; display: block; padding: 1rem 1.25rem 1.5rem; background: var(--block); color: var(--ink); transition: background .2s; }
+.hero .words strong { display: block; font-size: 1.125rem; line-height: 1.3; overflow-wrap: break-word; }
+@media (hover: hover) { .hero a:hover .words { background: var(--accent); color: var(--on-accent); } }
+@media (min-width: 60rem) {
+  .hero { display: grid; grid-template: auto 1fr / repeat(4, minmax(0, 1fr)); height: calc(100svh - 4.5rem); min-height: 38rem; max-height: 66rem; padding-inline: 0; }
+  .shop .hero h1 { grid-area: 1 / 1 / 2 / 5; z-index: 1; padding: clamp(.5rem, 2vh, 2rem) 0 0 var(--edge); font-size: min(7.4vw, 14.5vh); pointer-events: none; }
+  .hero h1 span { display: block; }
+  .hero .say { grid-area: 2 / 1; z-index: 1; padding-left: var(--edge); }
+  .hero ul { grid-area: 1 / 1 / 3 / 5; grid-template-columns: subgrid; grid-template-rows: 100%; gap: 0; margin: 0; }
+  .hero li { grid-row: 1; grid-column: calc(var(--n) + 1); }
+  .hero .pic { width: auto; height: min(20vw, 36vh); aspect-ratio: 1 / 1.08; }
+  .hero li .words { flex: none; height: calc(4.75rem + var(--n) * clamp(3rem, 13vh, 9.5rem)); padding-inline: 1.5rem; }
+}
+
+/* Categories: a list of names. Where there is a mouse, the one you point at shows its picture in the arch. */
+.rooms { padding-block: clamp(4rem, 8vw, 7rem); background: var(--blush); color: #3a0915; --focus: #3a0915; --line: rgb(58 9 21 / .25); }
+.rooms ul { list-style: none; margin: 1.5rem 0 0; padding: 0; }
+.rooms li a { display: flex; align-items: center; gap: 1rem; padding-block: .5rem; border-bottom: 1px solid var(--line); text-decoration: none; }
+.rooms strong { font: 900 clamp(1.75rem, 4.6vw, 4.25rem)/1.12 var(--display); letter-spacing: -.02em; min-width: 0; overflow-wrap: break-word; }
+.rooms .pic { flex: none; width: 4rem; margin-left: auto; border-radius: 4rem 4rem 0 0; background: #f2a594; }
+@media (min-width: 60rem) and (hover: hover) {
+  .rooms { position: relative; }
+  .rooms ul { width: 54%; }
+  .rooms li a { transition: padding .3s cubic-bezier(.2, .8, .2, 1), color .2s; }
+  .rooms li a:is(:hover, :focus-visible) { padding-left: 1.25rem; color: #b3122d; }
+  .rooms .pic { position: absolute; right: var(--edge); bottom: 0; width: 38%; aspect-ratio: 1 / 1.1; border-radius: 50vw 50vw 0 0; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  .rooms li:has(a:is(:hover, :focus-visible)) .pic, .rooms ul:not(:has(a:is(:hover, :focus-visible))) > :first-child .pic { opacity: 1; }
+}
+
+.head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 2rem; margin-bottom: clamp(1.5rem, 3vw, 3rem); }
+.head > a { display: inline-flex; align-items: center; min-height: 2.75rem; font-weight: 600; }
+.new { padding-block: clamp(4rem, 8vw, 7rem); }
+.grid { gap: 2.25rem 1.25rem; }
+@media (min-width: 48rem) { .five { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.shop > .grid { margin-inline: var(--edge); }
+.card strong { font-weight: 600; }
+.card .price { color: var(--muted); }
+.shop .price { font-size: inherit; }
+.shop .card button { background: var(--surface); border-color: var(--surface); color: var(--text); }
+.shop .card button:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.low { padding-block: clamp(4rem, 8vw, 7rem); background: var(--accent); color: var(--on-accent); --focus: var(--on-accent); }
+.low ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.25rem; margin-top: clamp(2rem, 4vw, 3.5rem); text-align: center; }
+.low a { display: block; text-decoration: none; }
+.low .pic { border-radius: 50%; margin-bottom: 1rem; }
+.low strong { display: block; line-height: 1.3; overflow-wrap: break-word; }
+.low a:hover strong, .journal a:hover strong { text-decoration: underline; text-decoration-thickness: 2px; }
+@media (min-width: 48rem) { .low ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 60rem) { .low ul { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+.journal { padding-block: clamp(4rem, 8vw, 7rem); }
+.journal ul { display: grid; gap: 2rem 1.25rem; }
+.journal a { display: block; text-decoration: none; }
+.journal strong { display: block; padding-top: 1rem; font: 900 1.625rem/1.15 var(--display); }
+@media (min-width: 48rem) { .journal ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.shop > .product { margin-block: clamp(1.25rem, 3vw, 2.5rem) 0; }
+.shop .product h1 { font-size: clamp(2.75rem, 5.5vw, 5.5rem); }
+.product > .pic { border-radius: 50vw 50vw 0 0; aspect-ratio: 1 / 1.08; }
+.product .about { padding-block: 1rem 2rem; }
+.shop .product .price { font-size: 1.625rem; }
+.shop .product button { min-height: 3.25rem; padding-inline: 2rem; }
+.shop .product input { min-height: 3.25rem; }
+@media (min-width: 60rem) {
+  .shop .product { grid-template-columns: 1fr 1fr; gap: clamp(3rem, 7vw, 7rem); }
+  .product > .pic { aspect-ratio: auto; height: min(calc(100svh - 7rem), 50rem); }
+  .product .about { align-self: center; }
+}
+.more { padding-block: clamp(3rem, 6vw, 5rem) clamp(4rem, 8vw, 7rem); border-top: 1px solid var(--line); }
+main > .more:not(.b-section) h2 { margin-bottom: 2rem; font-size: clamp(2.25rem, 4vw, 3.5rem); }
+.checkout { padding: clamp(1.25rem, 3vw, 2.5rem); background: var(--surface); border-radius: calc(var(--radius) * 1.4); }
+.shop .checkout :is(input, textarea) { background: var(--bg); }
+.checkout h2 { font-size: 2.25rem; }
+.blog h2 { font-size: clamp(1.75rem, 3.4vw, 2.75rem); }
+.post h1 { margin-block: 3.5rem 1rem; font-size: clamp(2.75rem, 6vw, 4.75rem); }
+.post h2 { margin-top: 2.5rem; }
+.foot { border-top: 1px solid var(--line); }
+.foot .big { color: var(--accent); }
