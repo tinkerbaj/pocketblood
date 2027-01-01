@@ -6,13 +6,13 @@ Themes and plugins are plain files: change them while it runs, with no rebuild o
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/tinkerbaj/pocketblood)
 
-![Choosing a theme in the admin changes the open shop beside it, and so does saving a color](docs/images/live.webp)
+![A tour: a shop, switching its theme, changing a color in a file, and building a page from blocks](docs/images/tour.webp)
 
-**[Watch the 45-second tour](docs/tour.mp4)** (no sound): a shop, themes, live editing and the page editor.
+The same tour as a [sharper video](docs/tour.mp4) to download (45 seconds, no sound).
 
 ## What it can do
 
-| | |
+| You can | With |
 |---|---|
 | **Sell things** | Products with stock and pictures, categories, a cart, orders, and an email for each order. Customers pay as you tell them to: there are no card payments |
 | **Publish** | A blog, and pages you build from blocks, with menus and a phone preview |
@@ -26,7 +26,7 @@ The API in three lines, for a collection named `notes` that anyone may read and 
 
     curl http://127.0.0.1:8090/api/collections/notes/records -d '{"text":"Hello"}'
     curl "http://127.0.0.1:8090/api/collections/notes/records?sort=-created"
-    curl -N "http://127.0.0.1:8090/api/realtime?topics=notes"     # prints each change as it happens
+    curl -N "http://127.0.0.1:8090/api/realtime?topics=notes"   # live changes
 
 > **Early software.** Blood is pre-alpha, and its encryption code hasn't been audited. Try PocketBlood with data you can afford to lose.
 
